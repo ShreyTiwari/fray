@@ -1,0 +1,91 @@
+package org.pastalab.fray.core.ga.config
+
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.writeText
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+class GaConfigLoaderTest {
+  private val task =
+      """{"program": {"classpath": "cp", "main": "Main"}, "resources": {"wall_clock": "1m", "cores": 4}}"""
+
+  private fun load(json: String): GaConfig {
+    val file = Files.createTempFile("ga", ".json")
+    file.writeText(json)
+    return GaConfigLoader.load(file)
+  }
+
+  @Test
+  fun taskOnlyConfigGetsDesignDefaults() {
+    val c = load("""{"task": $task}""")
+    val s = c.scheduler
+    assertEquals("keys", s.interpreter.name)
+    assertEquals(500, s.population.size)
+    assertEquals(100, s.population.generation)
+    assertEquals(listOf("outcome", "minhash(hb)"), s.niches.by)
+    assertEquals(125, s.niches.max)
+    with(s.operators) {
+      listOf(reseed.share, reset.share, crossover.share, swap.share, immigrant.share).forEach {
+        assertEquals(0.2, it)
+      }
+      assertEquals(0.05, floor)
+    }
+    assertEquals(200, s.migrateEveryRuns)
+    val objectives = c.evaluators.filter { it.role == Role.OBJECTIVE }
+    assertEquals(
+        listOf(Triple("coverage", "hb_edge", null), Triple("coverage", "state", "result")),
+        objectives.map { Triple(it.use, it.kind, it.key) },
+    )
+    assertEquals(
+        listOf("hb_class"),
+        c.evaluators.filter { it.role == Role.MEASURE }.map { it.kind },
+    )
+    assertEquals(0.01, s.ratings.floor)
+    assertEquals(RatingsUse.AUTO, s.ratings.use)
+    with(c.agent.triggers) {
+      assertEquals(listOf(20, 10, 20), listOf(plateauGenerations, minGapGenerations, maxCalls))
+    }
+    assertEquals(ThreadIdentity.SPAWN_PATH, s.identity.thread)
+    assertEquals(0.001, s.epsilon)
+  }
+
+  @Test
+  fun designExampleParses() {
+    val c = GaConfigLoader.load(Path.of(javaClass.getResource("design-example.json")!!.toURI()))
+    assertEquals(listOf("--no-ignore-timed-block"), c.task.program.fray)
+    assertEquals(16, c.task.resources.cores)
+    assertEquals(CaptureMode.WATCH, c.feedback.capture[1].mode)
+    assertEquals("counter", c.feedback.capture[1].key)
+    assertEquals("com.example.QueueStates", c.evaluators[3].className)
+    assertEquals(7, c.scheduler.seed)
+    assertEquals(0.25, c.scheduler.operators.reseed.share)
+    assertEquals(0.25, c.scheduler.operators.reset.share)
+    assertEquals(0.15, c.scheduler.operators.swap.share)
+    assertEquals(listOf("random", "pos", "pct3", "surw"), c.scheduler.operators.immigrant.from)
+    assertEquals(listOf("failing.trace"), c.scheduler.seeding.imports)
+    assertEquals("Evictor-*", c.scheduler.shapeGroups[0].threads.name)
+    assertEquals("pct", c.scheduler.islands[1].interpreter?.name)
+    assertEquals(listOf("hb"), c.scheduler.islands[1].objectives)
+    assertEquals(listOf("values.new == 0 for 20 generations"), c.agent.wakeIf)
+  }
+
+  @Test
+  fun unknownKeyIsRejectedWithItsPath() {
+    val e =
+        assertFailsWith<IllegalArgumentException> {
+          load("""{"task": $task, "scheduler": {"popluation": {}}}""")
+        }
+    assertTrue(e.message!!.contains("scheduler.popluation"), e.message)
+  }
+
+  @Test
+  fun engineOwnedFrayOptionIsRejected() {
+    val withScheduler =
+        task.replace(""""main": "Main"""", """"main": "Main", "fray": ["--scheduler", "pos"]""")
+    val e = assertFailsWith<IllegalArgumentException> { load("""{"task": $withScheduler}""") }
+    assertTrue(e.message!!.contains("--scheduler"), e.message)
+  }
+}

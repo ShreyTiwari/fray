@@ -1,0 +1,222 @@
+package org.pastalab.fray.core.ga.config
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonTransformingSerializer
+import kotlinx.serialization.json.buildJsonObject
+
+@Serializable
+data class GaConfig(
+    val task: Task,
+    val feedback: Feedback = Feedback(),
+    val evaluators: List<EvaluatorConfig> = DEFAULT_EVALUATORS,
+    val change: Change = Change(),
+    val scheduler: SchedulerConfig = SchedulerConfig(),
+    val diagnostics: DiagnosticsConfig = DiagnosticsConfig(),
+    val agent: AgentConfig = AgentConfig(),
+    val plugins: List<String> = emptyList(),
+)
+
+@Serializable
+data class Task(
+    val program: Program,
+    val goal: String = "",
+    val inputs: Inputs = Inputs(),
+    val resources: Resources,
+)
+
+@Serializable
+data class Program(
+    val classpath: String,
+    val main: String,
+    val args: List<String> = emptyList(),
+    val jvm: List<String> = emptyList(),
+    val fray: List<String> = emptyList(),
+)
+
+@Serializable
+data class Inputs(
+    val diff: String? = null,
+    val recordings: List<String> = emptyList(),
+    val ratings: String? = null,
+)
+
+@Serializable
+data class Resources(
+    @SerialName("wall_clock") val wallClock: String,
+    val cores: Int,
+    val runs: Int? = null,
+)
+
+@Serializable data class Feedback(val capture: List<Capture> = emptyList())
+
+@Serializable
+data class Capture(
+    val field: String? = null,
+    val method: String? = null,
+    val mode: CaptureMode,
+    val key: String? = null,
+)
+
+@Serializable
+enum class CaptureMode {
+  @SerialName("schedule") SCHEDULE,
+  @SerialName("watch") WATCH,
+}
+
+@Serializable
+data class EvaluatorConfig(
+    val name: String,
+    val use: String? = null,
+    @SerialName("class") val className: String? = null,
+    val kind: String? = null,
+    val key: String? = null,
+    val role: Role,
+)
+
+@Serializable
+enum class Role {
+  @SerialName("objective") OBJECTIVE,
+  @SerialName("measure") MEASURE,
+}
+
+val DEFAULT_EVALUATORS =
+    listOf(
+        EvaluatorConfig("hb", use = "coverage", kind = "hb_edge", role = Role.OBJECTIVE),
+        EvaluatorConfig(
+            "result",
+            use = "coverage",
+            kind = "state",
+            key = "result",
+            role = Role.OBJECTIVE,
+        ),
+        EvaluatorConfig("hbclass", use = "coverage", kind = "hb_class", role = Role.MEASURE),
+    )
+
+@Serializable data class Change(val diff: String? = null)
+
+@Serializable
+data class SchedulerConfig(
+    val seed: Long = 0,
+    val interpreter: InterpreterConfig = InterpreterConfig("keys"),
+    val population: PopulationConfig = PopulationConfig(),
+    val niches: NichesConfig = NichesConfig(),
+    val operators: OperatorsConfig = OperatorsConfig(),
+    val seeding: SeedingConfig = SeedingConfig(),
+    @SerialName("shape_groups") val shapeGroups: List<ShapeGroup> = emptyList(),
+    val ratings: RatingsConfig = RatingsConfig(),
+    val focus: FocusConfig = FocusConfig(),
+    val identity: IdentityConfig = IdentityConfig(),
+    val islands: List<IslandConfig> = emptyList(),
+    @SerialName("migrate_every_runs") val migrateEveryRuns: Int = 200,
+    val epsilon: Double = 0.001,
+)
+
+@Serializable
+data class InterpreterConfig(
+    val name: String? = null,
+    @SerialName("class") val className: String? = null,
+    val settings: JsonObject = JsonObject(emptyMap()),
+)
+
+@Serializable data class PopulationConfig(val size: Int = 500, val generation: Int = 100)
+
+@Serializable data class NichesConfig(val by: List<String>? = null, val max: Int? = null)
+
+@Serializable
+data class OperatorsConfig(
+    @Serializable(with = ReseedShorthand::class) val reseed: ReseedConfig = ReseedConfig(),
+    @Serializable(with = ShareShorthand::class) val reset: ShareConfig = ShareConfig(),
+    @Serializable(with = ShareShorthand::class) val crossover: ShareConfig = ShareConfig(),
+    @Serializable(with = ShareShorthand::class) val swap: ShareConfig = ShareConfig(),
+    @Serializable(with = ImmigrantShorthand::class)
+    val immigrant: ImmigrantConfig = ImmigrantConfig(),
+    val floor: Double = 0.05,
+)
+
+@Serializable data class ShareConfig(val share: Double = 0.2)
+
+@Serializable data class ReseedConfig(val share: Double = 0.2, val perturb: Double = 0.1)
+
+@Serializable
+data class ImmigrantConfig(
+    val share: Double = 0.2,
+    val from: List<String> = listOf("random", "pos", "pct3", "surw"),
+)
+
+/** Accepts `reset: 0.25` as shorthand for `reset: {share: 0.25}`. */
+open class Shorthand<T : Any>(serializer: kotlinx.serialization.KSerializer<T>) :
+    JsonTransformingSerializer<T>(serializer) {
+  override fun transformDeserialize(element: JsonElement): JsonElement =
+      if (element is JsonPrimitive) buildJsonObject { put("share", element) } else element
+}
+
+object ShareShorthand : Shorthand<ShareConfig>(ShareConfig.serializer())
+
+object ReseedShorthand : Shorthand<ReseedConfig>(ReseedConfig.serializer())
+
+object ImmigrantShorthand : Shorthand<ImmigrantConfig>(ImmigrantConfig.serializer())
+
+@Serializable
+data class SeedingConfig(@SerialName("import") val imports: List<String> = emptyList())
+
+@Serializable data class ShapeGroup(val name: String, val threads: ThreadMatch)
+
+@Serializable data class ThreadMatch(val name: String)
+
+@Serializable
+data class RatingsConfig(
+    val file: String? = null,
+    val use: RatingsUse = RatingsUse.AUTO,
+    val floor: Double = 0.01,
+)
+
+@Serializable
+enum class RatingsUse {
+  @SerialName("auto") AUTO,
+  @SerialName("gate") GATE,
+  @SerialName("interpreter") INTERPRETER,
+  @SerialName("off") OFF,
+}
+
+@Serializable data class FocusConfig(val sites: List<String> = emptyList())
+
+@Serializable data class IdentityConfig(val thread: ThreadIdentity = ThreadIdentity.SPAWN_PATH)
+
+@Serializable
+enum class ThreadIdentity {
+  @SerialName("spawn_path") SPAWN_PATH,
+  @SerialName("role") ROLE,
+  @SerialName("none") NONE,
+}
+
+@Serializable
+data class IslandConfig(
+    val count: Int,
+    val interpreter: InterpreterConfig? = null,
+    val objectives: List<String>? = null,
+    val operators: OperatorsConfig? = null,
+    val ratings: RatingsConfig? = null,
+)
+
+@Serializable
+data class DiagnosticsConfig(
+    @SerialName("every_runs") val everyRuns: Int = 100,
+    @SerialName("top_fraction") val topFraction: Double = 0.2,
+)
+
+@Serializable
+data class AgentConfig(
+    val triggers: TriggersConfig = TriggersConfig(),
+    @SerialName("wake_if") val wakeIf: List<String> = emptyList(),
+)
+
+@Serializable
+data class TriggersConfig(
+    @SerialName("plateau_generations") val plateauGenerations: Int = 20,
+    @SerialName("min_gap_generations") val minGapGenerations: Int = 10,
+    @SerialName("max_calls") val maxCalls: Int = 20,
+)

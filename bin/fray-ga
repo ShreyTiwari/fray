@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+
+FRAY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fray")
+MAX_RUNS = 2**31 - 1
+
+
+def seconds(text):
+    m = re.fullmatch(r"(\d+)([smh]?)", text)
+    if not m:
+        sys.exit(f"task.resources.wall_clock: cannot read {text!r}")
+    return int(m[1]) * {"": 1, "s": 1, "m": 60, "h": 3600}[m[2]]
+
+
+def run(args):
+    if args.baseline is None:
+        sys.exit("engine not built yet")
+    config = os.path.abspath(args.config)
+    with open(config) as f:
+        task = json.load(f)["task"]
+    program, resources = task["program"], task["resources"]
+    cmd = [FRAY, "-cp", program["classpath"]]
+    cmd += [f"-J{flag}" for flag in program.get("jvm", [])]
+    cmd += [f"-J-Dfray.ga.config={config}", program["main"], *program.get("args", []), "--"]
+    cmd += ["-o", os.path.abspath(args.output), "-t", str(seconds(resources["wall_clock"]))]
+    cmd += ["-i", str(resources.get("runs", MAX_RUNS)), "--explore", *program.get("fray", [])]
+    cmd += ["--scheduler", args.baseline]
+    return subprocess.call(cmd)
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="fray-ga")
+    commands = parser.add_subparsers(dest="command", required=True)
+    run_parser = commands.add_parser("run")
+    run_parser.add_argument("config")
+    run_parser.add_argument("-o", "--output", required=True)
+    run_parser.add_argument("--baseline", choices=["random", "pos", "pct", "surw"])
+    args = parser.parse_args()
+    sys.exit(run(args))
+
+
+if __name__ == "__main__":
+    main()

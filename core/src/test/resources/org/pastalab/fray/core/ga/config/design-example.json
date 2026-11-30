@@ -1,0 +1,60 @@
+{
+  "task": {
+    "program": {
+      "classpath": "build/classes:lib/*",
+      "main": "com.example.CacheTest",
+      "args": [],
+      "jvm": ["-Dtests.seed=0"],
+      "fray": ["--no-ignore-timed-block"]
+    },
+    "goal": "Find concurrency bugs in the cache, especially in the new eviction code.",
+    "inputs": {
+      "diff": "change.diff",
+      "recordings": ["failing.trace"],
+      "ratings": "CacheTest.deprioritize.conf"
+    },
+    "resources": {"wall_clock": "2h", "cores": 16}
+  },
+  "feedback": {
+    "capture": [
+      {"field": "ados.benchmarks.bugpatterns.Account#balance", "mode": "schedule"},
+      {"field": "ados.benchmarks.coverage.Calculator#value", "mode": "watch", "key": "counter"}
+    ]
+  },
+  "evaluators": [
+    {"name": "values", "use": "coverage", "kind": "state", "key": "counter", "role": "objective"},
+    {"name": "hb", "use": "coverage", "kind": "hb_edge", "role": "objective"},
+    {"name": "hbclass", "use": "coverage", "kind": "hb_class", "role": "measure"},
+    {"name": "mine", "class": "com.example.QueueStates", "role": "measure"}
+  ],
+  "change": {"diff": "change.diff"},
+  "scheduler": {
+    "seed": 7,
+    "interpreter": {"name": "keys", "settings": {}},
+    "population": {"size": 500, "generation": 100},
+    "niches": {"by": ["outcome", "minhash(hb)"], "max": 125},
+    "operators": {
+      "reseed": {"share": 0.25, "perturb": 0.1},
+      "reset": 0.25,
+      "crossover": 0.20,
+      "swap": 0.15,
+      "immigrant": {"share": 0.15, "from": ["random", "pos", "pct3", "surw"]},
+      "floor": 0.05
+    },
+    "seeding": {"import": ["failing.trace"]},
+    "shape_groups": [{"name": "evictor", "threads": {"name": "Evictor-*"}}],
+    "ratings": {"file": "CacheTest.deprioritize.conf", "use": "auto", "floor": 0.01},
+    "focus": {"sites": ["com.example.cache.*"]},
+    "identity": {"thread": "spawn_path"},
+    "islands": [
+      {"count": 12},
+      {"count": 4, "interpreter": {"name": "pct", "settings": {}}, "objectives": ["hb"]}
+    ],
+    "migrate_every_runs": 200
+  },
+  "diagnostics": {"every_runs": 100, "top_fraction": 0.2},
+  "agent": {
+    "triggers": {"plateau_generations": 20, "min_gap_generations": 10, "max_calls": 20},
+    "wake_if": ["values.new == 0 for 20 generations"]
+  }
+}

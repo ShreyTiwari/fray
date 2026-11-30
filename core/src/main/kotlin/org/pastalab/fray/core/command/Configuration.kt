@@ -30,6 +30,7 @@ import kotlinx.serialization.modules.subclass
 import org.pastalab.fray.core.ThreadContext
 import org.pastalab.fray.core.concurrency.operations.RacingOperation
 import org.pastalab.fray.core.debugger.DebuggerRegistry
+import org.pastalab.fray.core.ga.GaInstaller
 import org.pastalab.fray.core.logger.FrayLogger
 import org.pastalab.fray.core.observers.AntithesisErrorReporter
 import org.pastalab.fray.core.observers.ResourceOrderingCoverage
@@ -552,6 +553,7 @@ data class Configuration(
       testStatusObservers.add(schedulingPointObserver)
       scheduleObservers.add(schedulingPointObserver)
     }
+    System.getProperty("fray.ga.config")?.let { GaInstaller.install(this, it) }
     val recordingPath = System.getProperty("fray.verifySchedule")
     if (recordingPath != null && isReplay) {
       val recordings =
