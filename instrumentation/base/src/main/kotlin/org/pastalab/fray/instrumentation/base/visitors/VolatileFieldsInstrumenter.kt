@@ -5,6 +5,7 @@ import org.objectweb.asm.FieldVisitor
 import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes.ASM9
 import org.objectweb.asm.commons.AdviceAdapter
+import org.pastalab.fray.instrumentation.base.memory.CaptureScope
 import org.pastalab.fray.instrumentation.base.memory.VolatileManager
 
 class VolatileFieldsInstrumenter(
@@ -59,6 +60,7 @@ class VolatileFieldsInstrumenter(
         if (
             (recursiveVisitClass(owner) ||
                 volatileManager.isVolatile(owner, name) ||
+                CaptureScope.matches(owner, name, className, this.name) ||
                 interleaveAllMemoryOps) && !owner.startsWith("org/pastalab/fray/runtime/")
         ) {
 

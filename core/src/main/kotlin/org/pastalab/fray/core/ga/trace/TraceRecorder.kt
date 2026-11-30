@@ -15,9 +15,10 @@ import org.pastalab.fray.rmi.TestStatusObserver
 import org.pastalab.fray.runtime.DeadlockException
 import org.pastalab.fray.runtime.FrayProbe
 import org.pastalab.fray.runtime.LivenessException
+import org.pastalab.fray.runtime.MemoryOpType
 
 class TraceRecorder(private val report: Path, identity: ThreadIdentity, needs: Set<Need>) :
-    ScheduleObserver<ThreadContext>, TestStatusObserver {
+    ScheduleObserver<ThreadContext>, TestStatusObserver, MemoryHook.Sink {
   val listeners = mutableListOf<Consumer<RunTrace>>()
   val threads = ThreadNamer(identity)
   val names = EventNamer(threads, Need.SITES in needs)
@@ -27,6 +28,7 @@ class TraceRecorder(private val report: Path, identity: ThreadIdentity, needs: S
   private var step = -1
   private val probes =
       if (Need.OBSERVATIONS in needs || Need.RESULT in needs) ProbeSink(threads) { step } else null
+  private val watch = probes?.let { Watch(threads, { step }, it::add) }
   private var decisions = ArrayList<Decision>()
   private var events = ArrayList<Event>()
   private var operations = IdentityHashMap<Event, Operation?>()
@@ -53,6 +55,7 @@ class TraceRecorder(private val report: Path, identity: ThreadIdentity, needs: S
       scheduled: ThreadContext,
   ) {
     threads.observe(allThreads)
+    watch?.flush()
     val choice = enabledThreads.size >= 2
     if (choice) step++
     if (recordDecisions || recordEvents) {
@@ -91,6 +94,7 @@ class TraceRecorder(private val report: Path, identity: ThreadIdentity, needs: S
 
   override fun onExecutionDone(bugFound: Throwable?) {
     FrayProbe.sink = null
+    watch?.flush()
     val trace =
         RunTrace(
             decisions,
@@ -112,6 +116,17 @@ class TraceRecorder(private val report: Path, identity: ThreadIdentity, needs: S
   }
 
   override fun saveToReportFolder(path: Path) {}
+
+  override fun field(obj: Any?, owner: String, name: String, type: MemoryOpType) {
+    names.field(obj, owner, name, type)
+    if (type == MemoryOpType.MEMORY_WRITE) watch?.write(obj, owner, name)
+  }
+
+  override fun atomic(obj: Any, type: MemoryOpType) = names.atomic(obj, type)
+
+  override fun array(obj: Any, index: Int, type: MemoryOpType) = names.array(obj, index, type)
+
+  override fun unsafe(obj: Any, offset: Long, type: MemoryOpType) = names.unsafe(obj, offset, type)
 
   private fun outcome(e: Throwable?): Outcome =
       when (e) {

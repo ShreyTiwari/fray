@@ -77,6 +77,7 @@ public class GaRun {
       return run;
     } finally {
       System.clearProperty("fray.ga.config");
+      System.clearProperty("fray.ga.capture");
       System.clearProperty("fray.recordSchedule");
     }
   }

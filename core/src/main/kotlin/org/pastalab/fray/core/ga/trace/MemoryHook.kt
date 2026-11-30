@@ -1,5 +1,6 @@
 package org.pastalab.fray.core.ga.trace
 
+import org.pastalab.fray.instrumentation.base.memory.CaptureScope
 import org.pastalab.fray.runtime.MemoryOpType
 
 /** Called by `RunContext` at each memory entry point; a no-op unless a sink is set. */
@@ -16,8 +17,13 @@ object MemoryHook {
 
   @Volatile var sink: Sink? = null
 
-  fun field(obj: Any?, owner: String, name: String, type: MemoryOpType) {
-    sink?.field(obj, owner, name, type)
+  /**
+   * Returns whether the field is captured in `schedule` mode, so its access is a scheduling point.
+   */
+  fun field(obj: Any?, owner: String, name: String, type: MemoryOpType): Boolean {
+    val s = sink ?: return false
+    s.field(obj, owner, name, type)
+    return CaptureScope.schedules(owner, name)
   }
 
   fun atomic(obj: Any, type: MemoryOpType) {

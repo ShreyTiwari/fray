@@ -932,9 +932,9 @@ class RunContext(val config: Configuration) {
       name: String,
       type: org.pastalab.fray.runtime.MemoryOpType,
   ) = mustBeCaught {
-    MemoryHook.field(obj, owner, name, type)
+    val captured = MemoryHook.field(obj, owner, name, type)
     if (!config.executionInfo.interleaveMemoryOps && !volatileManager.isVolatile(owner, name))
-        return@mustBeCaught
+        if (!captured) return@mustBeCaught
     // Identify an instance field the same way as [unsafeOperation] does, so that a plain access
     // and an Unsafe/VarHandle access to the same field are seen as touching the same resource.
     val offset = if (obj != null) FieldOffsets.offsetOf(obj.javaClass, owner, name) else null

@@ -25,6 +25,10 @@ class ProbeSink(private val threads: ThreadNamer, private val step: () -> Int) :
   /** The observations, with the result as one more under the key `result`. */
   fun allObservations(): List<Observation> = observations + listOfNotNull(resultObservation)
 
+  fun add(observation: Observation) {
+    observations.add(observation)
+  }
+
   override fun observe(key: String, value: Long) {
     observations.add(Observation(step(), thread(), key, value))
   }
