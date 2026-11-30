@@ -36,6 +36,7 @@ import org.pastalab.fray.core.observers.ResourceOrderingCoverage
 import org.pastalab.fray.core.observers.ScheduleRecorder
 import org.pastalab.fray.core.observers.ScheduleRecording
 import org.pastalab.fray.core.observers.ScheduleVerifier
+import org.pastalab.fray.core.observers.SchedulingPointObserver
 import org.pastalab.fray.core.observers.ThreadOrderingCoverage
 import org.pastalab.fray.core.observers.ThreadPausingTimeLogger
 import org.pastalab.fray.core.observers.TimelineCoverage
@@ -545,6 +546,11 @@ data class Configuration(
     }
     if (System.getProperty("fray.logPausingTime", "false").toBoolean()) {
       scheduleObservers.add(ThreadPausingTimeLogger(frayLogger))
+    }
+    if (System.getProperty("fray.schedulingPoints", "false").toBoolean()) {
+      val schedulingPointObserver = SchedulingPointObserver(report)
+      testStatusObservers.add(schedulingPointObserver)
+      scheduleObservers.add(schedulingPointObserver)
     }
     val recordingPath = System.getProperty("fray.verifySchedule")
     if (recordingPath != null && isReplay) {
