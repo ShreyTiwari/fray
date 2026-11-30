@@ -12,11 +12,13 @@ import org.pastalab.fray.core.ga.config.ThreadIdentity
 class ThreadNamer(private val identity: ThreadIdentity = ThreadIdentity.SPAWN_PATH) {
   private val parentOf = HashMap<Int, Int>()
   private val nameOf = HashMap<Int, String>()
+  private val indexOf = java.util.IdentityHashMap<Thread, Int>()
   private var paths: Map<Int, String>? = null
 
   fun reset() {
     parentOf.clear()
     nameOf.clear()
+    indexOf.clear()
     paths = null
   }
 
@@ -24,6 +26,7 @@ class ThreadNamer(private val identity: ThreadIdentity = ThreadIdentity.SPAWN_PA
     if (allThreads.size == nameOf.size) return
     for (t in allThreads) {
       if (nameOf.putIfAbsent(t.index, role(t.thread.name)) == null) {
+        indexOf[t.thread] = t.index
         recordParent(t.index, (t.pendingOperation as? ThreadStartOperation)?.parentId ?: -1)
       }
     }
@@ -36,6 +39,10 @@ class ThreadNamer(private val identity: ThreadIdentity = ThreadIdentity.SPAWN_PA
   fun pathOf(index: Int): String = (paths ?: rebuild().also { paths = it })[index] ?: "?$index"
 
   fun threadId(t: ThreadContext) = ThreadId(pathOf(t.index), nameOf[t.index] ?: role(t.thread.name))
+
+  fun threadId(thread: Thread): ThreadId =
+      indexOf[thread]?.let { ThreadId(pathOf(it), nameOf.getValue(it)) }
+          ?: ThreadId("?", role(thread.name))
 
   /** The thread as named in an [EventId]. */
   fun eventThread(id: ThreadId): ThreadId =

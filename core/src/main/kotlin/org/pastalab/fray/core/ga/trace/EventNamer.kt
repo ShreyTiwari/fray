@@ -35,7 +35,8 @@ import org.pastalab.fray.runtime.MemoryOpType
  * gets a new event, or a `YIELD` if it arrives without a new operation. A thread whose operation is
  * replaced while it waits (a wake-up) continues its previous event.
  */
-class EventNamer(private val threads: ThreadNamer) : MemoryHook.Sink {
+class EventNamer(private val threads: ThreadNamer, private val sites: Boolean = true) :
+    MemoryHook.Sink {
   class Pending(val op: Operation, val id: EventId, val conflictOp: Operation?) {
     var executed = false
   }
@@ -111,21 +112,23 @@ class EventNamer(private val threads: ThreadNamer) : MemoryHook.Sink {
   }
 
   private fun site(): Site =
-      Site(
-          walker.walk { frames ->
-            var firstLibraryMethod: String? = null
-            for (frame in frames.iterator()) {
-              val className = frame.className
-              when {
-                FRAY.any { className.startsWith(it) } -> {}
-                LIBRARIES.any { className.startsWith(it) } ->
-                    firstLibraryMethod = firstLibraryMethod ?: "$className.${frame.methodName}"
-                else -> return@walk "$className.${frame.methodName}"
+      if (!sites) NO_SITE
+      else
+          Site(
+              walker.walk { frames ->
+                var firstLibraryMethod: String? = null
+                for (frame in frames.iterator()) {
+                  val className = frame.className
+                  when {
+                    FRAY.any { className.startsWith(it) } -> {}
+                    LIBRARIES.any { className.startsWith(it) } ->
+                        firstLibraryMethod = firstLibraryMethod ?: "$className.${frame.methodName}"
+                    else -> return@walk "$className.${frame.methodName}"
+                  }
+                }
+                firstLibraryMethod ?: NO_METHOD
               }
-            }
-            firstLibraryMethod ?: NO_METHOD
-          }
-      )
+          )
 
   override fun field(obj: Any?, owner: String, name: String, type: MemoryOpType) {
     lastMemory.set(Resource(ResourceKind.FIELD, "${owner.replace('/', '.')}#$name"))
@@ -146,6 +149,7 @@ class EventNamer(private val threads: ThreadNamer) : MemoryHook.Sink {
 
   companion object {
     val START_SITE = Site("java.lang.Thread.run")
+    private val NO_SITE = Site("")
     private const val NO_METHOD = "(no method outside Fray)"
     private const val SEMAPHORE = "java.util.concurrent.Semaphore"
     private val CONTINUE = Row(null, null)

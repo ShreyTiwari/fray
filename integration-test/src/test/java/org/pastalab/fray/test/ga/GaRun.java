@@ -12,6 +12,7 @@ import org.pastalab.fray.core.command.LambdaExecutor;
 import org.pastalab.fray.core.command.NetworkDelegateType;
 import org.pastalab.fray.core.command.SystemTimeDelegateType;
 import org.pastalab.fray.core.ga.GaInstaller;
+import org.pastalab.fray.core.ga.GaSession;
 import org.pastalab.fray.core.ga.trace.RunTrace;
 import org.pastalab.fray.core.observers.ScheduleRecorder;
 import org.pastalab.fray.core.observers.ScheduleRecording;
@@ -32,31 +33,40 @@ public class GaRun {
   public Throwable result;
   public String log;
 
-  public static final String TASK =
-      "{\"task\": {\"program\": {\"classpath\": \"cp\", \"main\": \"Main\"},"
-          + " \"resources\": {\"wall_clock\": \"1m\", \"cores\": 1}}}";
+  public GaSession session;
+
+  public static final String TASK = config("");
+
+  /** A config with the test task and the given extra top-level entries. */
+  public static String config(String extra) {
+    return "{\"task\": {\"program\": {\"classpath\": \"cp\", \"main\": \"Main\"},"
+        + " \"resources\": {\"wall_clock\": \"1m\", \"cores\": 1}}"
+        + (extra.isEmpty() ? "" : ", " + extra)
+        + "}";
+  }
 
   public static GaRun run(
       Path dir,
       Program program,
       int iterations,
       Scheduler scheduler,
-      boolean ga,
+      String gaConfig,
       boolean record,
       ScheduleObserver<ThreadContext> observer)
       throws Exception {
     GaRun run = new GaRun();
     Path report = Files.createTempDirectory(dir, "report");
-    if (ga) {
+    if (gaConfig != null) {
       Path config = Files.createTempFile(dir, "ga", ".json");
-      Files.writeString(config, TASK);
+      Files.writeString(config, gaConfig);
       System.setProperty("fray.ga.config", config.toString());
     }
     System.setProperty("fray.recordSchedule", Boolean.toString(record));
     try {
       Configuration config = configuration(report, program, iterations, scheduler);
-      if (ga) {
-        GaInstaller.INSTANCE.getSession().getRecorder().getListeners().add(run.traces::add);
+      if (gaConfig != null) {
+        run.session = GaInstaller.INSTANCE.getSession();
+        run.session.getRecorder().getListeners().add(run.traces::add);
       }
       config.getTestStatusObservers().add(new Snapshot(config, run.recordings));
       if (observer != null) {

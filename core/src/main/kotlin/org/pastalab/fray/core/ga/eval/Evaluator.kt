@@ -1,0 +1,82 @@
+package org.pastalab.fray.core.ga.eval
+
+import java.net.URLClassLoader
+import java.nio.file.Path
+import org.pastalab.fray.core.ga.config.GaConfig
+import org.pastalab.fray.core.ga.trace.Event
+import org.pastalab.fray.core.ga.trace.Outcome
+import org.pastalab.fray.core.ga.trace.RunTrace
+
+enum class Need {
+  DECISIONS,
+  EVENTS,
+  SITES,
+  OBSERVATIONS,
+  RESULT,
+}
+
+interface Evaluator {
+  val name: String
+  val needs: Set<Need>
+
+  fun extract(trace: RunTrace): Extracted
+
+  fun score(run: Extracted, campaign: CampaignView): Map<String, Double>
+}
+
+data class Extracted(
+    val features: Map<Long, Int> = emptyMap(),
+    val firstStep: Map<Long, Int> = emptyMap(),
+    val decidedAt: Map<Long, Int> = emptyMap(),
+    val values: Map<String, Double> = emptyMap(),
+)
+
+interface CampaignView {
+  val runs: Int
+
+  fun runsWith(feature: Long): Int
+
+  fun mean(value: String, lastRuns: Int): Double
+}
+
+enum class FeatureStatus {
+  SATURATED,
+  TOO_FINE,
+  INFORMATIVE,
+  NO_FEATURES,
+}
+
+data class RunFeedback(
+    val runId: Long,
+    val seed: Long,
+    val outcome: Outcome,
+    val scores: Map<String, Double>,
+    val values: Map<String, Double>,
+    val newFeatures: List<Attribution>,
+)
+
+data class Attribution(
+    val evaluator: String,
+    val feature: Long,
+    val producedBy: Event,
+    val decidedAt: Int?,
+)
+
+/** The config's evaluators by name: stock ones from `use`, others from `class` on `plugins`. */
+fun buildEvaluators(config: GaConfig): Map<String, Evaluator> {
+  val plugins by lazy {
+    URLClassLoader(
+        config.plugins.map { Path.of(it).toUri().toURL() }.toTypedArray(),
+        Evaluator::class.java.classLoader,
+    )
+  }
+  return config.evaluators.associate { e ->
+    e.name to
+        when {
+          e.className != null ->
+              plugins.loadClass(e.className).getDeclaredConstructor().newInstance() as Evaluator
+          e.use == "coverage" -> Coverage(e)
+          else -> throw IllegalArgumentException("evaluators.${e.name}: unknown use '${e.use}'")
+        }
+  }
+}

@@ -39,7 +39,13 @@ public class TraceTest {
   public void eventNamesAreTheSameInEveryRun() throws Exception {
     GaRun run =
         GaRun.run(
-            tempDir, () -> TwoWriters.main(null), 200, new RandomScheduler(), true, false, null);
+            tempDir,
+            () -> TwoWriters.main(null),
+            200,
+            new RandomScheduler(),
+            GaRun.TASK,
+            false,
+            null);
     assertEquals(200, run.traces.size());
     Set<EventId> first = writerIds(run.traces.get(0));
     assertEquals(10, first.size(), first.toString());
@@ -76,7 +82,13 @@ public class TraceTest {
         };
     GaRun run =
         GaRun.run(
-            tempDir, () -> SpawnRace.main(null), 200, new RandomScheduler(), true, false, observer);
+            tempDir,
+            () -> SpawnRace.main(null),
+            200,
+            new RandomScheduler(),
+            GaRun.TASK,
+            false,
+            observer);
     for (RunTrace trace : run.traces) {
       Set<ThreadId> threads =
           ids(trace).stream().map(EventId::getThread).collect(Collectors.toSet());
@@ -92,7 +104,13 @@ public class TraceTest {
   public void decisionsMatchFraysRecording() throws Exception {
     GaRun run =
         GaRun.run(
-            tempDir, () -> SpawnRace.main(null), 100, new RandomScheduler(), true, true, null);
+            tempDir,
+            () -> SpawnRace.main(null),
+            100,
+            new RandomScheduler(),
+            GaRun.TASK,
+            true,
+            null);
     assertEquals(100, run.recordings.size());
     for (int i = 0; i < run.traces.size(); i++) {
       List<Decision> decisions = run.traces.get(i).getDecisions();
@@ -115,7 +133,8 @@ public class TraceTest {
   @Test
   public void yieldIsItsOwnEvent() throws Exception {
     GaRun run =
-        GaRun.run(tempDir, () -> Yielder.main(null), 100, new RandomScheduler(), true, false, null);
+        GaRun.run(
+            tempDir, () -> Yielder.main(null), 100, new RandomScheduler(), GaRun.TASK, false, null);
     for (RunTrace trace : run.traces) {
       List<EventId> ids = ids(trace);
       assertEquals(ids.size(), new HashSet<>(ids).size(), ids.toString());
@@ -135,7 +154,13 @@ public class TraceTest {
   public void decidedAtFindsTheRace() throws Exception {
     GaRun run =
         GaRun.run(
-            tempDir, () -> TwoWriters.main(null), 200, new RandomScheduler(), true, false, null);
+            tempDir,
+            () -> TwoWriters.main(null),
+            200,
+            new RandomScheduler(),
+            GaRun.TASK,
+            false,
+            null);
     int decided = 0;
     for (RunTrace trace : run.traces) {
       List<Event> locks =
@@ -165,9 +190,11 @@ public class TraceTest {
         List.<GaRun.Program>of(() -> TwoWriters.main(null), () -> SpawnRace.main(null))) {
       for (int seed = 0; seed < 20; seed++) {
         List<ScheduleRecording> without =
-            GaRun.run(tempDir, program, 1, scheduler(seed), false, true, null).recordings.get(0);
+            GaRun.run(tempDir, program, 1, scheduler(seed), null, true, null).recordings.get(0);
         List<ScheduleRecording> with =
-            GaRun.run(tempDir, program, 1, scheduler(seed), true, true, null).recordings.get(0);
+            GaRun.run(tempDir, program, 1, scheduler(seed), GaRun.TASK, true, null)
+                .recordings
+                .get(0);
         assertEquals(without, with);
       }
     }

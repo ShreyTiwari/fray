@@ -9,17 +9,24 @@ import kotlinx.serialization.json.Json
 import org.pastalab.fray.core.ThreadContext
 import org.pastalab.fray.core.concurrency.operations.Operation
 import org.pastalab.fray.core.ga.config.ThreadIdentity
+import org.pastalab.fray.core.ga.eval.Need
 import org.pastalab.fray.rmi.ScheduleObserver
 import org.pastalab.fray.rmi.TestStatusObserver
 import org.pastalab.fray.runtime.DeadlockException
+import org.pastalab.fray.runtime.FrayProbe
 import org.pastalab.fray.runtime.LivenessException
 
-class TraceRecorder(private val report: Path, identity: ThreadIdentity) :
+class TraceRecorder(private val report: Path, identity: ThreadIdentity, needs: Set<Need>) :
     ScheduleObserver<ThreadContext>, TestStatusObserver {
   val listeners = mutableListOf<Consumer<RunTrace>>()
   val threads = ThreadNamer(identity)
-  val names = EventNamer(threads)
+  val names = EventNamer(threads, Need.SITES in needs)
 
+  private val recordDecisions = Need.DECISIONS in needs
+  private val recordEvents = Need.EVENTS in needs
+  private var step = -1
+  private val probes =
+      if (Need.OBSERVATIONS in needs || Need.RESULT in needs) ProbeSink(threads) { step } else null
   private var decisions = ArrayList<Decision>()
   private var events = ArrayList<Event>()
   private var operations = IdentityHashMap<Event, Operation?>()
@@ -31,10 +38,13 @@ class TraceRecorder(private val report: Path, identity: ThreadIdentity) :
   override fun onExecutionStart() {
     threads.reset()
     names.reset()
+    step = -1
     decisions = ArrayList()
     events = ArrayList()
     operations = IdentityHashMap()
     lastThread = null
+    probes?.reset()
+    FrayProbe.sink = probes
   }
 
   override fun onNewSchedule(
@@ -43,27 +53,34 @@ class TraceRecorder(private val report: Path, identity: ThreadIdentity) :
       scheduled: ThreadContext,
   ) {
     threads.observe(allThreads)
-    var chosenEvent: Event? = null
-    if (enabledThreads.size >= 2) {
-      val step = decisions.size
-      val pending = LinkedHashMap<ThreadId, Event>()
-      for (t in enabledThreads) {
-        val p = names.pendingOf(t)
-        val event = Event(step, p.id)
-        operations[event] = p.conflictOp
-        pending[threads.threadId(t)] = event
-        if (t === scheduled) chosenEvent = event
+    val choice = enabledThreads.size >= 2
+    if (choice) step++
+    if (recordDecisions || recordEvents) {
+      var chosenEvent: Event? = null
+      if (choice) {
+        val pending = LinkedHashMap<ThreadId, Event>()
+        for (t in enabledThreads) {
+          val p = names.pendingOf(t)
+          val event = Event(step, p.id)
+          pending[threads.threadId(t)] = event
+          if (t === scheduled) chosenEvent = event
+          if (recordDecisions) operations[event] = p.conflictOp
+        }
+        if (recordDecisions) {
+          val last = lastThread
+          val preemptive = last != null && last !== scheduled && enabledThreads.any { it === last }
+          decisions.add(Decision(step, pending, threads.threadId(scheduled), preemptive))
+        }
       }
-      val last = lastThread
-      val preemptive = last != null && last !== scheduled && enabledThreads.any { it === last }
-      decisions.add(Decision(step, pending, threads.threadId(scheduled), preemptive))
-    }
-    val p = names.pendingOf(scheduled)
-    if (!p.executed) {
-      p.executed = true
-      val event = chosenEvent ?: Event(decisions.size - 1, p.id)
-      operations[event] = p.conflictOp
-      events.add(event)
+      val p = names.pendingOf(scheduled)
+      if (!p.executed) {
+        p.executed = true
+        if (recordEvents) {
+          val event = chosenEvent ?: Event(step, p.id)
+          operations[event] = p.conflictOp
+          events.add(event)
+        }
+      }
     }
     lastThread = scheduled
   }
@@ -73,8 +90,17 @@ class TraceRecorder(private val report: Path, identity: ThreadIdentity) :
   override fun onReportError(throwable: Throwable) {}
 
   override fun onExecutionDone(bugFound: Throwable?) {
+    FrayProbe.sink = null
     val trace =
-        RunTrace(decisions, events, emptyList(), emptyList(), null, outcome(bugFound), operations)
+        RunTrace(
+            decisions,
+            events,
+            probes?.allObservations() ?: emptyList(),
+            probes?.waypoints ?: emptyList(),
+            probes?.result,
+            outcome(bugFound),
+            operations,
+        )
     if (dumped < dumpLimit) {
       dumped++
       (report / "ga").createDirectories()

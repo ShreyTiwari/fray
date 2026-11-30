@@ -75,6 +75,18 @@ data class EvaluatorConfig(
     val kind: String? = null,
     val key: String? = null,
     val role: Role,
+    val score: String = "rarity",
+    val scope: ScopeConfig = ScopeConfig(),
+    @SerialName("writes_to_reads") val writesToReads: Boolean = false,
+    val occurrence: Boolean = false,
+    val bucket: String = "exact",
+)
+
+@Serializable
+data class ScopeConfig(
+    val threads: List<String> = emptyList(),
+    val sites: List<String> = emptyList(),
+    val resources: List<String> = emptyList(),
 )
 
 @Serializable

@@ -16,7 +16,7 @@ public class InstallTest {
   public void propertyOffChangesNothing() throws Exception {
     GaRun run =
         GaRun.run(
-            tempDir, () -> TwoWriters.main(null), 10, new RandomScheduler(), false, false, null);
+            tempDir, () -> TwoWriters.main(null), 10, new RandomScheduler(), null, false, null);
     assertNull(run.result);
     assertFalse(run.log.contains("GA config"));
   }
@@ -25,7 +25,13 @@ public class InstallTest {
   public void propertyOnLoadsConfig() throws Exception {
     GaRun run =
         GaRun.run(
-            tempDir, () -> TwoWriters.main(null), 10, new RandomScheduler(), true, false, null);
+            tempDir,
+            () -> TwoWriters.main(null),
+            10,
+            new RandomScheduler(),
+            GaRun.TASK,
+            false,
+            null);
     assertNull(run.result);
     assertTrue(run.log.contains("GA config loaded"));
   }

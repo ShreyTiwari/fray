@@ -1,0 +1,145 @@
+package org.pastalab.fray.core.ga.eval
+
+import org.pastalab.fray.core.ga.trace.RunTrace
+
+/**
+ * What the campaign knows about each evaluator: feature counts, recent runs, and the extracts of
+ * runs it was asked to keep.
+ */
+class Campaign(val evaluators: Map<String, Evaluator>, private val window: Int = 200) {
+  private class Stats(private val window: Int) : CampaignView {
+    val counts = HashMap<Long, Int>()
+    override var runs = 0
+    var q1 = 0
+    var q2 = 0
+    /** Per recent run: whether it added a feature, and the share of its features that were new. */
+    val recent = ArrayDeque<Pair<Boolean, Double>>()
+    val recentValues = ArrayDeque<Map<String, Double>>()
+    val extracts = HashMap<Long, Extracted>()
+
+    override fun runsWith(feature: Long) = counts[feature] ?: 0
+
+    override fun mean(value: String, lastRuns: Int): Double {
+      val last = recentValues.takeLast(lastRuns).mapNotNull { it[value] }
+      return if (last.isEmpty()) 0.0 else last.average()
+    }
+
+    fun add(x: Extracted): List<Long> {
+      runs++
+      val fresh = ArrayList<Long>()
+      for (feature in x.features.keys) {
+        when (counts.merge(feature, 1, Int::plus)) {
+          1 -> {
+            fresh.add(feature)
+            q1++
+          }
+          2 -> {
+            q1--
+            q2++
+          }
+          3 -> q2--
+        }
+      }
+      val share = if (x.features.isEmpty()) 0.0 else fresh.size.toDouble() / x.features.size
+      recent.addLast(fresh.isNotEmpty() to share)
+      recentValues.addLast(x.values)
+      if (recent.size > window) {
+        recent.removeFirst()
+        recentValues.removeFirst()
+      }
+      return fresh
+    }
+  }
+
+  private val stats = evaluators.mapValues { Stats(window) }
+  var runs = 0L
+    private set
+
+  fun add(trace: RunTrace, seed: Long = 0, keep: Boolean = false): RunFeedback {
+    val runId = runs++
+    val scores = LinkedHashMap<String, Double>()
+    val values = LinkedHashMap<String, Double>()
+    val attributions = ArrayList<Attribution>()
+    for ((name, evaluator) in evaluators) {
+      val x = evaluator.extract(trace)
+      val s = stats.getValue(name)
+      for (feature in s.add(x)) {
+        val step = x.firstStep[feature] ?: continue
+        trace.events
+            .firstOrNull { it.step == step }
+            ?.let { attributions.add(Attribution(name, feature, it, x.decidedAt[feature])) }
+      }
+      if (keep) s.extracts[runId] = x
+      evaluator.score(x, s).forEach { (k, v) -> scores["$name.$k"] = v }
+      x.values.forEach { (k, v) -> values["$name.$k"] = v }
+    }
+    return RunFeedback(runId, seed, trace.outcome, scores, values, attributions)
+  }
+
+  fun forget(runId: Long) = stats.values.forEach { it.extracts.remove(runId) }
+
+  fun view(evaluator: String): CampaignView = stats.getValue(evaluator)
+
+  fun rescore(runIds: Collection<Long>): Map<Long, Map<String, Double>> =
+      runIds.associateWith { id ->
+        buildMap {
+          for ((name, evaluator) in evaluators) {
+            val s = stats.getValue(name)
+            val x = s.extracts[id] ?: continue
+            evaluator.score(x, s).forEach { (k, v) -> put("$name.$k", v) }
+          }
+        }
+      }
+
+  fun status(evaluator: String): FeatureStatus {
+    val s = stats.getValue(evaluator)
+    if (s.counts.isEmpty()) return FeatureStatus.NO_FEATURES
+    val adding = s.recent.count { it.first }.toDouble() / s.recent.size
+    return when {
+      adding < 0.01 -> FeatureStatus.SATURATED
+      adding > 0.9 && s.recent.map { it.second }.average() > 0.5 -> FeatureStatus.TOO_FINE
+      else -> FeatureStatus.INFORMATIVE
+    }
+  }
+
+  fun features(evaluator: String) = stats.getValue(evaluator).counts.size
+
+  /** Chance the next run finds a new feature (STADS): Q1 / runs. */
+  fun nextRunNewProb(evaluator: String): Double {
+    val s = stats.getValue(evaluator)
+    return if (s.runs == 0) 0.0 else s.q1.toDouble() / s.runs
+  }
+
+  /** Chao2 estimate of the total number of features; bias-corrected when Q2 is 0. */
+  fun chao2(evaluator: String): Double {
+    val s = stats.getValue(evaluator)
+    val q1 = s.q1.toDouble()
+    return s.counts.size + if (s.q2 > 0) q1 * q1 / (2.0 * s.q2) else q1 * (q1 - 1) / 2
+  }
+
+  /** Each value's mean over the recent runs. */
+  fun meanValues(evaluator: String): Map<String, Double> {
+    val s = stats.getValue(evaluator)
+    return s.recentValues.flatMap { it.keys }.toSet().associateWith { s.mean(it, window) }
+  }
+
+  /** Two min-hashes of a kept run's features, combined: similar sets give equal values. */
+  fun minhash(runId: Long, evaluator: String): Long {
+    val features = stats.getValue(evaluator).extracts[runId]?.features?.keys
+    if (features.isNullOrEmpty()) return 0
+    val a = features.minOf { mix(it xor SEED_A) }
+    val b = features.minOf { mix(it xor SEED_B) }
+    return mix(a xor java.lang.Long.rotateLeft(b, 32))
+  }
+
+  private companion object {
+    const val SEED_A = 0x5851F42D4C957F2DL
+    const val SEED_B = 0x2545F4914F6CDD1DL
+
+    fun mix(x: Long): Long {
+      var z = (x xor (x ushr 30)) * -0x40a7b892e31b1a47L
+      z = (z xor (z ushr 27)) * -0x6b2fb644ecceee15L
+      return z xor (z ushr 31)
+    }
+  }
+}
