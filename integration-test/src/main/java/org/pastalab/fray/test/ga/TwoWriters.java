@@ -5,7 +5,7 @@ import java.util.concurrent.locks.ReentrantLock;
 public class TwoWriters {
   static volatile int value;
 
-  public static void main(String[] args) throws InterruptedException {
+  public static void main(String[] args) {
     ReentrantLock lock = new ReentrantLock();
     Runnable writer =
         () -> {
@@ -16,11 +16,7 @@ public class TwoWriters {
             lock.unlock();
           }
         };
-    Thread a = new Thread(writer);
-    Thread b = new Thread(writer);
-    a.start();
-    b.start();
-    a.join();
-    b.join();
+    new Thread(writer).start();
+    new Thread(writer).start();
   }
 }

@@ -36,6 +36,7 @@ import org.pastalab.fray.core.concurrency.operations.*
 import org.pastalab.fray.core.concurrency.operations.InterruptionType
 import org.pastalab.fray.core.controllers.RunFinishedHandler
 import org.pastalab.fray.core.controllers.TimeController
+import org.pastalab.fray.core.ga.trace.MemoryHook
 import org.pastalab.fray.core.scheduler.FrayIdeaPluginScheduler
 import org.pastalab.fray.core.utils.FieldOffsets
 import org.pastalab.fray.core.utils.HelperThread
@@ -931,6 +932,7 @@ class RunContext(val config: Configuration) {
       name: String,
       type: org.pastalab.fray.runtime.MemoryOpType,
   ) = mustBeCaught {
+    MemoryHook.field(obj, owner, name, type)
     if (!config.executionInfo.interleaveMemoryOps && !volatileManager.isVolatile(owner, name))
         return@mustBeCaught
     // Identify an instance field the same way as [unsafeOperation] does, so that a plain access
@@ -946,6 +948,7 @@ class RunContext(val config: Configuration) {
   }
 
   fun atomicOperation(obj: Any, type: org.pastalab.fray.runtime.MemoryOpType) = mustBeCaught {
+    MemoryHook.atomic(obj, type)
     val objId = System.identityHashCode(obj)
     memoryOperation(objId, type)
   }
@@ -953,12 +956,14 @@ class RunContext(val config: Configuration) {
   fun arrayOperation(obj: Any, index: Int, type: org.pastalab.fray.runtime.MemoryOpType) =
       mustBeCaught {
         if (!config.executionInfo.interleaveMemoryOps) return@mustBeCaught
+        MemoryHook.array(obj, index, type)
         val objId = System.identityHashCode(obj)
         memoryOperation((31 * objId) + index, type)
       }
 
   fun unsafeOperation(obj: Any, offset: Long, type: org.pastalab.fray.runtime.MemoryOpType) =
       mustBeCaught {
+        MemoryHook.unsafe(obj, offset, type)
         val objId = System.identityHashCode(obj)
         memoryOperation((31 * objId) + offset.toInt(), type)
       }
