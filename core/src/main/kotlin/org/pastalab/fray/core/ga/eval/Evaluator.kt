@@ -64,12 +64,7 @@ data class Attribution(
 
 /** The config's evaluators by name: stock ones from `use`, others from `class` on `plugins`. */
 fun buildEvaluators(config: GaConfig): Map<String, Evaluator> {
-  val plugins by lazy {
-    URLClassLoader(
-        config.plugins.map { Path.of(it).toUri().toURL() }.toTypedArray(),
-        Evaluator::class.java.classLoader,
-    )
-  }
+  val plugins by lazy { pluginLoader(config) }
   return config.evaluators.associate { e ->
     e.name to
         when {
@@ -80,3 +75,10 @@ fun buildEvaluators(config: GaConfig): Map<String, Evaluator> {
         }
   }
 }
+
+/** Loads agent-written classes from the config's `plugins` directories and jars (D8). */
+fun pluginLoader(config: GaConfig): ClassLoader =
+    URLClassLoader(
+        config.plugins.map { Path.of(it).toUri().toURL() }.toTypedArray(),
+        Evaluator::class.java.classLoader,
+    )

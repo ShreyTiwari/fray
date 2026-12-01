@@ -113,13 +113,30 @@ data class SchedulerConfig(
     val islands: List<IslandConfig> = emptyList(),
     @SerialName("migrate_every_runs") val migrateEveryRuns: Int = 200,
     val epsilon: Double = 0.001,
+    val replay: String? = null,
+    val determinism: DeterminismConfig = DeterminismConfig(),
 )
+
+/**
+ * The determinism check (§1.7) decodes one genome twice, after [warmupRuns] other runs: the JVM's
+ * first run initializes classes, and SURW builds its cross-run state over two runs.
+ */
+@Serializable data class DeterminismConfig(@SerialName("warmup_runs") val warmupRuns: Int = 2)
 
 @Serializable
 data class InterpreterConfig(
     val name: String? = null,
     @SerialName("class") val className: String? = null,
     val settings: JsonObject = JsonObject(emptyMap()),
+    val params: Map<String, ParamOverride> = emptyMap(),
+)
+
+/** Changes a parameter gene's range or default from what the interpreter declares. */
+@Serializable
+data class ParamOverride(
+    val min: Double? = null,
+    val max: Double? = null,
+    val default: Double? = null,
 )
 
 @Serializable data class PopulationConfig(val size: Int = 500, val generation: Int = 100)

@@ -17,9 +17,10 @@ def seconds(text):
     return int(m[1]) * {"": 1, "s": 1, "m": 60, "h": 3600}[m[2]]
 
 
+ENGINE = ["--scheduler", "dynamic", "--scheduler-name", "org.pastalab.fray.core.ga.GeneticScheduler"]
+
+
 def run(args):
-    if args.baseline is None:
-        sys.exit("engine not built yet")
     config = os.path.abspath(args.config)
     with open(config) as f:
         task = json.load(f)["task"]
@@ -29,7 +30,7 @@ def run(args):
     cmd += [f"-J-Dfray.ga.config={config}", program["main"], *program.get("args", []), "--"]
     cmd += ["-o", os.path.abspath(args.output), "-t", str(seconds(resources["wall_clock"]))]
     cmd += ["-i", str(resources.get("runs", MAX_RUNS)), "--explore", *program.get("fray", [])]
-    cmd += ["--scheduler", args.baseline]
+    cmd += ENGINE if args.baseline is None else ["--scheduler", args.baseline]
     return subprocess.call(cmd)
 
 

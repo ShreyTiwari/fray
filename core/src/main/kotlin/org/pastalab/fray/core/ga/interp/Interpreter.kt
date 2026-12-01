@@ -1,0 +1,108 @@
+package org.pastalab.fray.core.ga.interp
+
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import org.pastalab.fray.core.ThreadContext
+import org.pastalab.fray.core.ga.config.GaConfig
+import org.pastalab.fray.core.ga.config.ParamOverride
+import org.pastalab.fray.core.ga.eval.Need
+import org.pastalab.fray.core.ga.eval.pluginLoader
+import org.pastalab.fray.core.ga.genome.DrawKey
+import org.pastalab.fray.core.ga.genome.Genome
+import org.pastalab.fray.core.ga.trace.Event
+import org.pastalab.fray.core.ga.trace.RunTrace
+import org.pastalab.fray.core.ga.trace.ThreadId
+
+/** Decides what a genome's genes mean: which pending event runs at each decision (§2.1). */
+interface Interpreter {
+  val name: String
+  val params: List<ParamSpec>
+
+  fun configure(settings: ConfigSection?) {}
+
+  fun begin(genome: GenomeView)
+
+  fun choose(decision: DecisionView): ThreadId
+
+  fun importRun(trace: RunTrace): Genome? = null
+
+  val usesRatings: Boolean
+    get() = false
+
+  /** What the trace must carry for [choose]; sites cost a stack walk per event. */
+  val needs: Set<Need>
+    get() = setOf(Need.SITES)
+}
+
+interface GenomeView {
+  fun param(name: String): Double
+
+  fun draw(key: DrawKey): Double
+
+  fun isPinned(key: DrawKey): Boolean
+}
+
+data class ParamSpec(
+    val name: String,
+    val range: ClosedFloatingPointRange<Double>,
+    val default: Double,
+)
+
+data class DecisionView(val step: Int, val pending: Map<ThreadId, Event>, val ranLast: ThreadId?) {
+  /** Fray's enabled threads, in Fray's order, for the adapters. */
+  internal var contexts: Map<ThreadId, ThreadContext> = emptyMap()
+  internal var allThreads: Collection<ThreadContext> = emptyList()
+}
+
+/** An interpreter's `settings` from the config. */
+class ConfigSection(val json: JsonObject) {
+  fun int(name: String): Int? = json[name]?.jsonPrimitive?.intOrNull
+
+  fun long(name: String): Long? = json[name]?.jsonPrimitive?.longOrNull
+
+  fun double(name: String): Double? = json[name]?.jsonPrimitive?.doubleOrNull
+
+  fun bool(name: String): Boolean? = json[name]?.jsonPrimitive?.booleanOrNull
+
+  fun string(name: String): String? = json[name]?.jsonPrimitive?.content
+}
+
+/** The configured interpreter: a stock one by `name`, or a `class` from `plugins` (D8). */
+fun buildInterpreter(config: GaConfig): Interpreter {
+  val c = config.scheduler.interpreter
+  val interpreter =
+      when {
+        c.className != null ->
+            pluginLoader(config).loadClass(c.className).getDeclaredConstructor().newInstance()
+                as Interpreter
+        c.name == "random" -> RandomInterpreter()
+        c.name == "pos" -> PosInterpreter()
+        c.name == "pct" -> PctInterpreter()
+        c.name == "surw" -> SurwInterpreter()
+        else ->
+            throw IllegalArgumentException(
+                "scheduler.interpreter: unknown or not yet built interpreter '${c.name}'"
+            )
+      }
+  interpreter.configure(ConfigSection(c.settings))
+  return interpreter
+}
+
+/** The interpreter's parameter genes with the config's overrides applied, by name. */
+fun effectiveParams(
+    params: List<ParamSpec>,
+    overrides: Map<String, ParamOverride>,
+): Map<String, ParamSpec> =
+    params.associate { p ->
+      val o = overrides[p.name] ?: return@associate p.name to p
+      p.name to
+          ParamSpec(
+              p.name,
+              (o.min ?: p.range.start)..(o.max ?: p.range.endInclusive),
+              o.default ?: p.default,
+          )
+    }

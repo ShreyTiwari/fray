@@ -1,0 +1,107 @@
+package org.pastalab.fray.core.ga
+
+import org.pastalab.fray.core.ThreadContext
+import org.pastalab.fray.core.ga.engine.Engine
+import org.pastalab.fray.core.ga.genome.DrawKey
+import org.pastalab.fray.core.ga.genome.Genome
+import org.pastalab.fray.core.ga.genome.GenomeRandom
+import org.pastalab.fray.core.ga.genome.GenomeReader
+import org.pastalab.fray.core.ga.interp.DecisionView
+import org.pastalab.fray.core.ga.interp.FrayAdapter
+import org.pastalab.fray.core.ga.trace.Event
+import org.pastalab.fray.core.ga.trace.ThreadId
+import org.pastalab.fray.core.randomness.ControlledRandom
+import org.pastalab.fray.core.randomness.Randomness
+import org.pastalab.fray.core.scheduler.Scheduler
+
+/**
+ * The Fray scheduler for the GA, loaded with `--scheduler dynamic --scheduler-name`. `GaInstaller`
+ * replaces the instance Fray creates with one attached to the engine.
+ */
+class GeneticScheduler internal constructor(rand: Randomness, private val run: RunDecoder?) :
+    Scheduler(rand) {
+  constructor(rand: Randomness) : this(rand, null)
+
+  override fun scheduleNextOperation(
+      threads: List<ThreadContext>,
+      allThreads: Collection<ThreadContext>,
+  ): ThreadContext =
+      (run ?: throw IllegalStateException("GeneticScheduler needs -Dfray.ga.config")).choose(
+          threads,
+          allThreads,
+      )
+
+  override fun nextIteration(randomness: Randomness): Scheduler =
+      run?.engine?.nextRun() ?: GeneticScheduler(randomness)
+}
+
+/** One decision as the determinism check compares it. */
+data class DecisionLog(val enabled: List<ThreadId>, val chosen: ThreadId)
+
+/** Decodes one genome into one run's decisions through the engine's interpreter. */
+class RunDecoder internal constructor(val engine: Engine, val genome: Genome, val index: Int) {
+  val reader = GenomeReader(genome, engine.params)
+
+  /** Fray's own randomness (hash codes, spurious wake-ups) from draws `Named("rt", i)` (D10). */
+  internal val runtimeRandom =
+      ControlledRandom(
+          mutableListOf(),
+          mutableListOf(),
+          GenomeRandom { genome.draw(DrawKey.Named("rt", it)) },
+      )
+
+  val decisions = ArrayList<DecisionLog>()
+
+  /** The draw keys the interpreter consulted at each decision. */
+  val consulted = ArrayList<List<DrawKey>>()
+
+  private var ranLast: ThreadId? = null
+  private var step = 0
+
+  fun choose(threads: List<ThreadContext>, allThreads: Collection<ThreadContext>): ThreadContext {
+    val names = engine.recorder.threads
+    names.observe(allThreads)
+    if (threads.size == 1) {
+      val adapter = engine.interpreter as? FrayAdapter
+      try {
+        adapter?.single(threads, allThreads)
+      } catch (e: Throwable) {
+        engine.interpreterError(e, this)
+      }
+      ranLast = names.threadId(threads[0])
+      return threads[0]
+    }
+    val contexts = LinkedHashMap<ThreadId, ThreadContext>()
+    val pending = LinkedHashMap<ThreadId, Event>()
+    for (t in threads) {
+      val id = names.threadId(t)
+      contexts[id] = t
+      pending[id] = Event(step, engine.recorder.names.pendingOf(t).id)
+    }
+    val view = DecisionView(step, pending, ranLast)
+    view.contexts = contexts
+    view.allThreads = allThreads
+    val log = ArrayList<DrawKey>()
+    reader.log = log
+    var thread =
+        try {
+          val chosen = engine.interpreter.choose(view)
+          contexts[chosen] ?: throw IllegalStateException("chose $chosen, which is not enabled")
+        } catch (e: Throwable) {
+          engine.interpreterError(e, this)
+          threads[0]
+        }
+    if (engine.epsilon > 0 && log.none { reader.isPinned(it) }) {
+      val u = genome.draw(DrawKey.Named("eps", step))
+      if (u < engine.epsilon) {
+        thread = threads[minOf((u / engine.epsilon * threads.size).toInt(), threads.size - 1)]
+      }
+    }
+    val id = names.threadId(thread)
+    decisions.add(DecisionLog(contexts.keys.toList(), id))
+    consulted.add(log)
+    ranLast = id
+    step++
+    return thread
+  }
+}

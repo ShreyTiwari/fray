@@ -3,6 +3,7 @@ package org.pastalab.fray.core.ga.eval
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.div
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
@@ -12,6 +13,7 @@ class Diagnostics(
     private val campaign: Campaign,
     private val report: Path,
     private val everyRuns: Int,
+    private val extra: JsonObjectBuilder.() -> Unit = {},
 ) {
   private val start = System.nanoTime()
   private val lastFeatures = HashMap<String, Int>()
@@ -39,6 +41,7 @@ class Diagnostics(
           }
         }
       }
+      extra()
     }
     (report / "ga").createDirectories()
     (report / "ga" / "diagnostics.jsonl").toFile().appendText("$line\n")

@@ -4,6 +4,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 import org.pastalab.fray.core.TestRunner;
 import org.pastalab.fray.core.ThreadContext;
 import org.pastalab.fray.core.command.Configuration;
@@ -32,6 +33,7 @@ public class GaRun {
   public final List<List<ScheduleRecording>> recordings = new ArrayList<>();
   public Throwable result;
   public String log;
+  public Path report;
 
   public GaSession session;
 
@@ -54,8 +56,33 @@ public class GaRun {
       boolean record,
       ScheduleObserver<ThreadContext> observer)
       throws Exception {
+    return run(
+        dir,
+        program,
+        iterations,
+        scheduler,
+        gaConfig,
+        record,
+        observer,
+        SystemTimeDelegateType.MOCK,
+        null);
+  }
+
+  /** As above, with the time delegate, and [onTrace] receiving traces instead of [traces]. */
+  public static GaRun run(
+      Path dir,
+      Program program,
+      int iterations,
+      Scheduler scheduler,
+      String gaConfig,
+      boolean record,
+      ScheduleObserver<ThreadContext> observer,
+      SystemTimeDelegateType time,
+      Consumer<RunTrace> onTrace)
+      throws Exception {
     GaRun run = new GaRun();
     Path report = Files.createTempDirectory(dir, "report");
+    run.report = report;
     if (gaConfig != null) {
       Path config = Files.createTempFile(dir, "ga", ".json");
       Files.writeString(config, gaConfig);
@@ -63,10 +90,10 @@ public class GaRun {
     }
     System.setProperty("fray.recordSchedule", Boolean.toString(record));
     try {
-      Configuration config = configuration(report, program, iterations, scheduler);
+      Configuration config = configuration(report, program, iterations, scheduler, time);
       if (gaConfig != null) {
         run.session = GaInstaller.INSTANCE.getSession();
-        run.session.getRecorder().getListeners().add(run.traces::add);
+        run.session.getRecorder().getListeners().add(onTrace != null ? onTrace : run.traces::add);
       }
       config.getTestStatusObservers().add(new Snapshot(config, run.recordings));
       if (observer != null) {
@@ -83,7 +110,11 @@ public class GaRun {
   }
 
   private static Configuration configuration(
-      Path report, Program program, int iterations, Scheduler scheduler) {
+      Path report,
+      Program program,
+      int iterations,
+      Scheduler scheduler,
+      SystemTimeDelegateType time) {
     return new Configuration(
         new ExecutionInfo(
             new LambdaExecutor(
@@ -110,7 +141,7 @@ public class GaRun {
         false,
         false,
         NetworkDelegateType.PROACTIVE,
-        SystemTimeDelegateType.MOCK,
+        time,
         100_000L,
         true,
         false,

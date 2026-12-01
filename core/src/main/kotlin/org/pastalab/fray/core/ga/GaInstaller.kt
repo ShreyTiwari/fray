@@ -14,10 +14,12 @@ object GaInstaller {
   fun install(config: Configuration, path: String) {
     val gaConfig = GaConfigLoader.load(Path.of(path))
     setCapture(gaConfig.feedback.capture)
-    val ga = GaSession(gaConfig, config.report)
+    val ga =
+        GaSession(gaConfig, config.report, config.scheduler is GeneticScheduler, config.frayLogger)
     config.scheduleObservers.add(ga.recorder)
     config.testStatusObservers.add(ga.recorder)
     MemoryHook.sink = ga.recorder
+    ga.engine?.let { config.scheduler = it.nextRun() }
     session = ga
     config.frayLogger.info("GA config loaded from $path")
   }
