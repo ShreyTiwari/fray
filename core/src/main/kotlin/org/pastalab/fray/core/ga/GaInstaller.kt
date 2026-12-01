@@ -24,14 +24,7 @@ object GaInstaller {
 
   /** Publishes `feedback.capture` for the instrumenter, which reads it as classes load. */
   private fun setCapture(capture: List<Capture>) {
-    val entries =
-        capture.map {
-          val target =
-              requireNotNull(it.field ?: it.method) {
-                "feedback.capture: an entry needs field or method"
-              }
-          listOfNotNull(it.mode.name.lowercase(), target, it.key).joinToString(" ")
-        }
+    val entries = capture.map { listOfNotNull(it.field, it.key).joinToString(" ") }
     if (entries.isEmpty()) System.clearProperty(CaptureScope.PROPERTY)
     else System.setProperty(CaptureScope.PROPERTY, entries.joinToString(";"))
   }

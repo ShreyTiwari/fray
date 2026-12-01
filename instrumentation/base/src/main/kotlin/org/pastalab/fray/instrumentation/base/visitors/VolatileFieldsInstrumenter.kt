@@ -60,7 +60,7 @@ class VolatileFieldsInstrumenter(
         if (
             (recursiveVisitClass(owner) ||
                 volatileManager.isVolatile(owner, name) ||
-                CaptureScope.matches(owner, name, className, this.name) ||
+                CaptureScope.matches(owner, name) ||
                 interleaveAllMemoryOps) && !owner.startsWith("org/pastalab/fray/runtime/")
         ) {
 

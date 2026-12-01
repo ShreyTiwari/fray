@@ -17,8 +17,7 @@
   },
   "feedback": {
     "capture": [
-      {"field": "ados.benchmarks.bugpatterns.Account#balance", "mode": "schedule"},
-      {"field": "ados.benchmarks.coverage.Calculator#value", "mode": "watch", "key": "counter"}
+      {"field": "ados.benchmarks.coverage.Calculator#value", "key": "counter"}
     ]
   },
   "evaluators": [

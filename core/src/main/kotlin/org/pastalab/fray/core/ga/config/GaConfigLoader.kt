@@ -14,7 +14,7 @@ import kotlinx.serialization.json.JsonObject
 
 object GaConfigLoader {
   private val ENGINE_OWNED =
-      listOf("--scheduler", "-i", "--iter", "-o", "--output", "-t", "--timeout")
+      listOf("--scheduler", "-i", "--iter", "-o", "--output", "-t", "--timeout", "-m", "--memory")
 
   fun load(path: Path): GaConfig {
     val element = Json.parseToJsonElement(path.readText())

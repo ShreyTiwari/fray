@@ -1,67 +1,24 @@
 package org.pastalab.fray.instrumentation.base.memory
 
 /**
- * The plain fields a GA config captures, read from the system property `fray.ga.capture`: entries
- * separated by `;`, each `<schedule|watch> <target> [key]`, where the target is a field
- * (`pkg.Class#field`) or a method whose field accesses all count (`pkg.Class.method`).
+ * The plain fields a GA config watches, read from the system property `fray.ga.capture`: entries
+ * separated by `;`, each `pkg.Class#field [key]`. A watched field is observed, never scheduled.
  */
 object CaptureScope {
   const val PROPERTY = "fray.ga.capture"
 
-  enum class Mode {
-    SCHEDULE,
-    WATCH,
-  }
+  private class Snapshot(val raw: String?, val keys: Map<String, Map<String, String?>>)
 
-  class Entry(val mode: Mode, val key: String?)
+  @Volatile private var snapshot = Snapshot(null, emptyMap())
 
-  private class Snapshot(
-      val raw: String?,
-      val fields: Map<String, Map<String, Entry>>,
-      val methods: Map<String, Map<String, Entry>>,
-  )
+  /** Whether [owner]`#`[name] is watched; [owner] is an internal name. */
+  fun matches(owner: String, name: String) = current().keys[owner]?.containsKey(name) == true
 
-  @Volatile private var snapshot = Snapshot(null, emptyMap(), emptyMap())
-  private val walker = StackWalker.getInstance()
-  private val FRAY =
-      listOf(
-          "org.pastalab.fray.core.",
-          "org.pastalab.fray.runtime.",
-          "org.pastalab.fray.instrumentation.",
-          "org.pastalab.fray.junit.",
-          "org.pastalab.fray.rmi.",
-          "kotlin.",
-      )
-
-  /**
-   * Whether an access to [owner]`#`[name] inside [inClass]`.`[inMethod] is captured; internal
-   * names.
-   */
-  fun matches(owner: String, name: String, inClass: String, inMethod: String): Boolean {
-    val s = current()
-    return s.fields[owner]?.containsKey(name) == true ||
-        s.methods[inClass]?.containsKey(inMethod) == true
-  }
-
-  fun schedules(owner: String, name: String) = find(owner, name)?.mode == Mode.SCHEDULE
-
-  /** The observation key of a `watch`-captured field, or null. */
+  /** The observation key of a watched field, or null if it is not watched. */
   fun watchKey(owner: String, name: String): String? {
-    val entry = find(owner, name)?.takeIf { it.mode == Mode.WATCH } ?: return null
-    return entry.key ?: "${owner.replace('/', '.')}#$name"
-  }
-
-  private fun find(owner: String, name: String): Entry? {
-    val s = current()
-    s.fields[owner]?.get(name)?.let {
-      return it
-    }
-    if (s.methods.isEmpty()) return null
-    val frame =
-        walker.walk { frames ->
-          frames.filter { f -> FRAY.none { f.className.startsWith(it) } }.findFirst().orElse(null)
-        } ?: return null
-    return s.methods[frame.className.replace('.', '/')]?.get(frame.methodName)
+    val keys = current().keys[owner] ?: return null
+    if (!keys.containsKey(name)) return null
+    return keys[name] ?: "${owner.replace('/', '.')}#$name"
   }
 
   private fun current(): Snapshot {
@@ -71,20 +28,12 @@ object CaptureScope {
   }
 
   private fun parse(raw: String?): Snapshot {
-    val fields = HashMap<String, HashMap<String, Entry>>()
-    val methods = HashMap<String, HashMap<String, Entry>>()
+    val keys = HashMap<String, HashMap<String, String?>>()
     for (item in raw.orEmpty().split(';').map { it.trim() }.filter { it.isNotEmpty() }) {
       val parts = item.split(' ')
-      val entry = Entry(Mode.valueOf(parts[0].uppercase()), parts.getOrNull(2))
-      val target = parts[1]
-      if ('#' in target) {
-        val owner = target.substringBefore('#').replace('.', '/')
-        fields.getOrPut(owner) { HashMap() }[target.substringAfter('#')] = entry
-      } else {
-        val owner = target.substringBeforeLast('.').replace('.', '/')
-        methods.getOrPut(owner) { HashMap() }[target.substringAfterLast('.')] = entry
-      }
+      val owner = parts[0].substringBefore('#').replace('.', '/')
+      keys.getOrPut(owner) { HashMap() }[parts[0].substringAfter('#')] = parts.getOrNull(1)
     }
-    return Snapshot(raw, fields, methods)
+    return Snapshot(raw, keys)
   }
 }

@@ -53,19 +53,7 @@ data class Resources(
 
 @Serializable data class Feedback(val capture: List<Capture> = emptyList())
 
-@Serializable
-data class Capture(
-    val field: String? = null,
-    val method: String? = null,
-    val mode: CaptureMode,
-    val key: String? = null,
-)
-
-@Serializable
-enum class CaptureMode {
-  @SerialName("schedule") SCHEDULE,
-  @SerialName("watch") WATCH,
-}
+@Serializable data class Capture(val field: String, val key: String? = null)
 
 @Serializable
 data class EvaluatorConfig(

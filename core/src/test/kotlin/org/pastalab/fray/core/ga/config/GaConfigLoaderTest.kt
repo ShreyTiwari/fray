@@ -57,8 +57,7 @@ class GaConfigLoaderTest {
     val c = GaConfigLoader.load(Path.of(javaClass.getResource("design-example.json")!!.toURI()))
     assertEquals(listOf("--no-ignore-timed-block"), c.task.program.fray)
     assertEquals(16, c.task.resources.cores)
-    assertEquals(CaptureMode.WATCH, c.feedback.capture[1].mode)
-    assertEquals("counter", c.feedback.capture[1].key)
+    assertEquals("counter", c.feedback.capture[0].key)
     assertEquals("com.example.QueueStates", c.evaluators[3].className)
     assertEquals(7, c.scheduler.seed)
     assertEquals(0.25, c.scheduler.operators.reseed.share)
@@ -83,9 +82,10 @@ class GaConfigLoaderTest {
 
   @Test
   fun engineOwnedFrayOptionIsRejected() {
-    val withScheduler =
-        task.replace(""""main": "Main"""", """"main": "Main", "fray": ["--scheduler", "pos"]""")
-    val e = assertFailsWith<IllegalArgumentException> { load("""{"task": $withScheduler}""") }
-    assertTrue(e.message!!.contains("--scheduler"), e.message)
+    for (option in listOf("--scheduler", "--memory")) {
+      val withOption = task.replace(""""main": "Main"""", """"main": "Main", "fray": ["$option"]""")
+      val e = assertFailsWith<IllegalArgumentException> { load("""{"task": $withOption}""") }
+      assertTrue(e.message!!.contains(option), e.message)
+    }
   }
 }
