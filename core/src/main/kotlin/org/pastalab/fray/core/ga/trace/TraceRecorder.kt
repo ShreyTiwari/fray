@@ -31,6 +31,7 @@ class TraceRecorder(private val report: Path, identity: ThreadIdentity, needs: S
   private val watch = probes?.let { Watch(threads, { step }, it::add) }
   private var decisions = ArrayList<Decision>()
   private var events = ArrayList<Event>()
+  private var schedule = ArrayList<EventId>()
   private var operations = IdentityHashMap<Event, Operation?>()
   private var lastThread: ThreadContext? = null
   private val dumpLimit = Integer.getInteger("fray.ga.dumpTraces", 0)
@@ -43,6 +44,7 @@ class TraceRecorder(private val report: Path, identity: ThreadIdentity, needs: S
     step = -1
     decisions = ArrayList()
     events = ArrayList()
+    schedule = ArrayList()
     operations = IdentityHashMap()
     lastThread = null
     probes?.reset()
@@ -76,6 +78,7 @@ class TraceRecorder(private val report: Path, identity: ThreadIdentity, needs: S
         }
       }
       val p = names.pendingOf(scheduled)
+      if (recordEvents) schedule.add(p.id)
       if (!p.executed) {
         p.executed = true
         if (recordEvents) {
@@ -104,6 +107,7 @@ class TraceRecorder(private val report: Path, identity: ThreadIdentity, needs: S
             probes?.result,
             outcome(bugFound),
             operations,
+            schedule,
         )
     if (dumped < dumpLimit) {
       dumped++

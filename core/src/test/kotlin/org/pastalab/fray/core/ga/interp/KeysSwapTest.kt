@@ -1,0 +1,60 @@
+package org.pastalab.fray.core.ga.interp
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import org.pastalab.fray.core.ga.genome.DrawKey
+import org.pastalab.fray.core.ga.genome.DrawSource
+import org.pastalab.fray.core.ga.genome.Genome
+import org.pastalab.fray.core.ga.genome.GenomeReader
+import org.pastalab.fray.core.ga.genome.Scope
+import org.pastalab.fray.core.ga.trace.Event
+import org.pastalab.fray.core.ga.trace.EventId
+import org.pastalab.fray.core.ga.trace.Op
+import org.pastalab.fray.core.ga.trace.Resource
+import org.pastalab.fray.core.ga.trace.ResourceKind
+import org.pastalab.fray.core.ga.trace.Site
+import org.pastalab.fray.core.ga.trace.ThreadId
+
+class KeysSwapTest {
+  private val a = ThreadId("r.0", "A")
+  private val b = ThreadId("r.1", "B")
+  private val lock = Resource(ResourceKind.LOCK, "L")
+  private val ea = EventId(a, Site("A.run"), Op.LOCK, lock, 0)
+  private val eb = EventId(b, Site("B.run"), Op.LOCK, lock, 0)
+
+  /** Every weight 1, every stickiness e^3. */
+  private val specOf: (String) -> ParamSpec? = { name ->
+    val v = if (name.endsWith("logStickiness")) 3.0 else 0.0
+    ParamSpec(name, v..v, v)
+  }
+
+  private fun winner(genome: Genome): ThreadId {
+    val keys = Keys()
+    keys.begin(GenomeReader(genome, specOf))
+    return keys.choose(DecisionView(0, mapOf(a to Event(0, ea), b to Event(0, eb)), ranLast = a))
+  }
+
+  @Test
+  fun swapReversesARaceWonByTheStickyThread() {
+    var checked = 0
+    for (seed in 0L until 200L) {
+      val parent = Genome(sources = listOf(DrawSource(Scope.All, seed)))
+      if (winner(parent) != a) continue
+      val keys = Keys()
+      keys.begin(GenomeReader(parent, specOf))
+      val child =
+          Keys.swap(
+              parent,
+              DrawKey.Event(ea),
+              DrawKey.Event(eb),
+              0,
+              keys.factor(parent, a, true, specOf),
+              keys.factor(parent, b, false, specOf),
+          )
+      assertEquals(b, winner(child), "seed $seed")
+      checked++
+    }
+    assertTrue(checked > 0)
+  }
+}

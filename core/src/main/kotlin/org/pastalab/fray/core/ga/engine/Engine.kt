@@ -10,6 +10,7 @@ import org.pastalab.fray.core.ga.DecisionLog
 import org.pastalab.fray.core.ga.GeneticScheduler
 import org.pastalab.fray.core.ga.RunDecoder
 import org.pastalab.fray.core.ga.config.GaConfig
+import org.pastalab.fray.core.ga.genome.DrawKey
 import org.pastalab.fray.core.ga.genome.DrawSource
 import org.pastalab.fray.core.ga.genome.Draws
 import org.pastalab.fray.core.ga.genome.Genome
@@ -31,8 +32,21 @@ class Engine(
     internal val recorder: TraceRecorder,
     private val logger: FrayLogger?,
 ) {
-  val params: Map<String, ParamSpec> =
-      effectiveParams(interpreter.params, config.scheduler.interpreter.params)
+  private val overrides = config.scheduler.interpreter.params
+  private var declared = -1
+  private var cached = emptyMap<String, ParamSpec>()
+
+  /** The interpreter's parameter genes with overrides; `keys` adds genes as it meets threads. */
+  val params: Map<String, ParamSpec>
+    get() {
+      val specs = interpreter.params
+      if (specs.size != declared) {
+        cached = effectiveParams(specs, overrides)
+        declared = specs.size
+      }
+      return cached
+    }
+
   internal val epsilon = config.scheduler.epsilon
   private val warmup = config.scheduler.determinism.warmupRuns
   private val replay = config.scheduler.replay?.let { Genome.fromJson(Path.of(it).readText()) }
@@ -48,7 +62,15 @@ class Engine(
   var determinism = if (replay != null) "off" else "pending"
     private set
 
-  /** The run being decoded, or the last one. */
+  /** For a genome with pinned draws, the share of its pinned events the last run met. */
+  var importFound: Double? = null
+    private set
+
+  /** The last run that finished. */
+  var lastRun: RunDecoder? = null
+    private set
+
+  /** The run being decoded: after the last run, Fray prepares one more that never runs. */
   var current: RunDecoder? = null
     private set
 
@@ -81,6 +103,12 @@ class Engine(
 
   fun runDone(trace: RunTrace) {
     val run = current ?: return
+    lastRun = run
+    val pinned = run.genome.pinned.mapNotNullTo(HashSet()) { (it as? DrawKey.Event)?.id }
+    if (pinned.isNotEmpty()) {
+      val seen = trace.events.mapTo(HashSet()) { it.id }
+      importFound = pinned.count { it in seen }.toDouble() / pinned.size
+    }
     if (determinism != "pending") return
     if (run.index == warmup) {
       checked = run.decisions
@@ -106,6 +134,7 @@ class Engine(
       put("interpreter", interpreter.name)
       put("interpreter_errors", interpreterErrors)
       put("determinism", determinism)
+      importFound?.let { put("import_found", it) }
     }
   }
 }

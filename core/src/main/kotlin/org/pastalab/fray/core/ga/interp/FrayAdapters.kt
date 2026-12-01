@@ -1,7 +1,6 @@
 package org.pastalab.fray.core.ga.interp
 
 import kotlin.math.roundToInt
-import org.pastalab.fray.core.ThreadContext
 import org.pastalab.fray.core.ga.eval.Need
 import org.pastalab.fray.core.ga.genome.DrawKey
 import org.pastalab.fray.core.ga.genome.GenomeRandom
@@ -18,7 +17,7 @@ import org.pastalab.fray.core.scheduler.Scheduler
  * A Fray scheduler as an interpreter: it reads its i-th random number from the draw `Position(i)`,
  * and its cross-run state carries over from one run to the next.
  */
-abstract class FrayAdapter : Interpreter {
+abstract class FrayAdapter : Interpreter, SeesEveryCall {
   override val params: List<ParamSpec>
     get() = emptyList()
 
@@ -47,8 +46,8 @@ abstract class FrayAdapter : Interpreter {
   }
 
   /** A scheduling call with one enabled thread, which SURW needs to see to track threads. */
-  internal fun single(threads: List<ThreadContext>, allThreads: Collection<ThreadContext>) {
-    scheduler?.scheduleNextOperation(threads, allThreads)
+  override fun single(view: DecisionView) {
+    scheduler?.scheduleNextOperation(view.contexts.values.toList(), view.allThreads)
   }
 }
 

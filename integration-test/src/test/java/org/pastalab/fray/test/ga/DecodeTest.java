@@ -234,7 +234,7 @@ public class DecodeTest {
     List<ScheduleRecording> recorded = campaign.recordings.get(campaign.recordings.size() - 1);
 
     Path saved = tempDir.resolve("failing.genome.json");
-    Files.writeString(saved, campaign.session.getEngine().getCurrent().getGenome().toJson());
+    Files.writeString(saved, campaign.session.getEngine().getLastRun().getGenome().toJson());
     GaRun replay =
         GaRun.run(
             tempDir,

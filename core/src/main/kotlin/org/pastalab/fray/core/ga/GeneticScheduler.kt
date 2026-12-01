@@ -7,7 +7,7 @@ import org.pastalab.fray.core.ga.genome.Genome
 import org.pastalab.fray.core.ga.genome.GenomeRandom
 import org.pastalab.fray.core.ga.genome.GenomeReader
 import org.pastalab.fray.core.ga.interp.DecisionView
-import org.pastalab.fray.core.ga.interp.FrayAdapter
+import org.pastalab.fray.core.ga.interp.SeesEveryCall
 import org.pastalab.fray.core.ga.trace.Event
 import org.pastalab.fray.core.ga.trace.ThreadId
 import org.pastalab.fray.core.randomness.ControlledRandom
@@ -36,18 +36,18 @@ class GeneticScheduler internal constructor(rand: Randomness, private val run: R
 }
 
 /** One decision as the determinism check compares it. */
-data class DecisionLog(val enabled: List<ThreadId>, val chosen: ThreadId)
+data class DecisionLog(val enabled: List<ThreadId>, val chosen: ThreadId, val ranLast: ThreadId?)
 
 /** Decodes one genome into one run's decisions through the engine's interpreter. */
 class RunDecoder internal constructor(val engine: Engine, val genome: Genome, val index: Int) {
-  val reader = GenomeReader(genome, engine.params)
+  val reader = GenomeReader(genome) { engine.params[it] }
 
   /** Fray's own randomness (hash codes, spurious wake-ups) from draws `Named("rt", i)` (D10). */
   internal val runtimeRandom =
       ControlledRandom(
           mutableListOf(),
           mutableListOf(),
-          GenomeRandom { genome.draw(DrawKey.Named("rt", it)) },
+          GenomeRandom { genome.draw(DrawKey.Named(Genome.RUNTIME, it)) },
       )
 
   val decisions = ArrayList<DecisionLog>()
@@ -58,18 +58,33 @@ class RunDecoder internal constructor(val engine: Engine, val genome: Genome, va
   private var ranLast: ThreadId? = null
   private var step = 0
 
+  /** Draws consulted between decisions, which no decision is credited with. */
+  private val between = ArrayList<DrawKey>()
+
   fun choose(threads: List<ThreadContext>, allThreads: Collection<ThreadContext>): ThreadContext {
     val names = engine.recorder.threads
     names.observe(allThreads)
     if (threads.size == 1) {
-      val adapter = engine.interpreter as? FrayAdapter
-      try {
-        adapter?.single(threads, allThreads)
-      } catch (e: Throwable) {
-        engine.interpreterError(e, this)
+      val t = threads[0]
+      val id = names.threadId(t)
+      val every = engine.interpreter as? SeesEveryCall
+      if (every != null) {
+        val view =
+            DecisionView(
+                step,
+                mapOf(id to Event(step - 1, engine.recorder.names.pendingOf(t).id)),
+                ranLast,
+            )
+        view.contexts = mapOf(id to t)
+        view.allThreads = allThreads
+        try {
+          every.single(view)
+        } catch (e: Throwable) {
+          engine.interpreterError(e, this)
+        }
       }
-      ranLast = names.threadId(threads[0])
-      return threads[0]
+      ranLast = id
+      return t
     }
     val contexts = LinkedHashMap<ThreadId, ThreadContext>()
     val pending = LinkedHashMap<ThreadId, Event>()
@@ -83,6 +98,7 @@ class RunDecoder internal constructor(val engine: Engine, val genome: Genome, va
     view.allThreads = allThreads
     val log = ArrayList<DrawKey>()
     reader.log = log
+    between.clear()
     var thread =
         try {
           val chosen = engine.interpreter.choose(view)
@@ -98,8 +114,9 @@ class RunDecoder internal constructor(val engine: Engine, val genome: Genome, va
       }
     }
     val id = names.threadId(thread)
-    decisions.add(DecisionLog(contexts.keys.toList(), id))
+    decisions.add(DecisionLog(contexts.keys.toList(), id, ranLast))
     consulted.add(log)
+    reader.log = between
     ranLast = id
     step++
     return thread

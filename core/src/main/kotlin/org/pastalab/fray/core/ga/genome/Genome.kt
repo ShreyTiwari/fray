@@ -26,9 +26,26 @@ data class Genome(
     return Draws.unit(Draws.mix(source.seed, Draws.encode(key)))
   }
 
+  /**
+   * This genome with [original]'s runtime draws (`Named("rt", i)`: hash codes, spurious wake-ups),
+   * for an import of a run decoded from [original], whose trace does not record them.
+   */
+  fun withRuntimeOf(original: Genome): Genome {
+    val source = original.sources.firstOrNull { it.scope.matches(DrawKey.Named(RUNTIME, 0)) }
+    val runtime = original.draws.filterKeys { it is DrawKey.Named && it.name == RUNTIME }
+    return copy(
+        sources =
+            listOfNotNull(source?.let { DrawSource(Scope.Named(RUNTIME), it.seed) }) + sources,
+        draws = draws + runtime,
+    )
+  }
+
   fun toJson(): String = JSON.encodeToString(serializer(), this)
 
   companion object {
+    /** The name of the draws that stand in for Fray's own randomness (D10). */
+    const val RUNTIME = "rt"
+
     private val JSON = Json { allowStructuredMapKeys = true }
 
     fun fromJson(text: String): Genome = JSON.decodeFromString(serializer(), text)
@@ -126,12 +143,14 @@ object Draws {
  * A genome as an interpreter reads it. Every key consulted goes into [log], which the decoder
  * replaces at each decision.
  */
-class GenomeReader(val genome: Genome, private val specs: Map<String, ParamSpec>) : GenomeView {
+class GenomeReader(val genome: Genome, private val specOf: (String) -> ParamSpec?) : GenomeView {
+  constructor(genome: Genome, specs: Map<String, ParamSpec>) : this(genome, specs::get)
+
   var log: MutableList<DrawKey> = ArrayList()
 
   override fun param(name: String): Double =
       genome.params[name]
-          ?: specs[name]?.default
+          ?: specOf(name)?.default
           ?: throw IllegalArgumentException("Unknown parameter gene '$name'")
 
   override fun draw(key: DrawKey): Double = genome.draw(key).also { log.add(key) }

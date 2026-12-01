@@ -81,6 +81,8 @@ data class RunTrace(
     val outcome: Outcome,
     /** Fray's operation behind each event, by identity, for [conflicts]. */
     @Transient internal val operations: Map<Event, Operation?> = emptyMap(),
+    /** The scheduled thread's event at every scheduling call, including repeats after a wake-up. */
+    val schedule: List<EventId> = emptyList(),
 ) {
   fun conflicts(a: Event, b: Event): Boolean {
     val x = operations[a] as? RacingOperation ?: return false

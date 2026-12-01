@@ -83,6 +83,7 @@ fun buildInterpreter(config: GaConfig): Interpreter {
         c.name == "pos" -> PosInterpreter()
         c.name == "pct" -> PctInterpreter()
         c.name == "surw" -> SurwInterpreter()
+        c.name == "keys" -> Keys(config.scheduler.shapeGroups)
         else ->
             throw IllegalArgumentException(
                 "scheduler.interpreter: unknown or not yet built interpreter '${c.name}'"
@@ -98,7 +99,12 @@ fun effectiveParams(
     overrides: Map<String, ParamOverride>,
 ): Map<String, ParamSpec> =
     params.associate { p ->
-      val o = overrides[p.name] ?: return@associate p.name to p
+      val o =
+          overrides[p.name]
+              ?: overrides.entries
+                  .firstOrNull { (k, _) -> '*' in k && glob(k).matches(p.name) }
+                  ?.value
+              ?: return@associate p.name to p
       p.name to
           ParamSpec(
               p.name,
@@ -106,3 +112,12 @@ fun effectiveParams(
               o.default ?: p.default,
           )
     }
+
+/** A `*` pattern, where `*` matches any text. */
+internal fun glob(pattern: String) =
+    Regex(pattern.split('*').joinToString(".*") { Regex.escape(it) })
+
+/** An interpreter that also sees scheduling calls with one enabled thread. */
+interface SeesEveryCall {
+  fun single(view: DecisionView)
+}
