@@ -133,4 +133,19 @@ class OperatorsTest {
       )
     }
   }
+
+  @Test
+  fun resetKeepsOnlyDrawsTheParentUsed() {
+    val consulted = listOf(listOf(DrawKey.Position(0), DrawKey.Position(1)))
+    val parent =
+        Genome(
+            sources = listOf(DrawSource(Scope.All, 4)),
+            draws = mapOf(DrawKey.Position(0) to 0.3, DrawKey.Position(9) to 0.7),
+        )
+    val child =
+        Reset(1, emptyList()) { 1 }
+            .apply(listOf(individual(parent, RunRecord(consulted = consulted))), Random(5))
+    assertTrue(DrawKey.Position(9) !in child.draws, child.draws.toString())
+    assertTrue(child.draws.keys.all { it in consulted.flatten() }, child.draws.toString())
+  }
 }

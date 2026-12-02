@@ -101,25 +101,35 @@ fun buildInterpreter(
   return interpreter
 }
 
-/** The interpreter's parameter genes with the config's overrides applied, by name. */
+/**
+ * The interpreter's parameter genes with the config's overrides applied, by name. An override
+ * naming a gene applies to it; otherwise the most specific `*` pattern that matches does (the one
+ * with the most fixed text). A key equal to a gene's name is never a pattern, even if it contains
+ * `*`, as thread roles do.
+ */
 fun effectiveParams(
     params: List<ParamSpec>,
     overrides: Map<String, ParamOverride>,
-): Map<String, ParamSpec> =
-    params.associate { p ->
-      val o =
-          overrides[p.name]
-              ?: overrides.entries
-                  .firstOrNull { (k, _) -> '*' in k && glob(k).matches(p.name) }
-                  ?.value
-              ?: return@associate p.name to p
-      p.name to
-          ParamSpec(
-              p.name,
-              (o.min ?: p.range.start)..(o.max ?: p.range.endInclusive),
-              o.default ?: p.default,
-          )
-    }
+): Map<String, ParamSpec> {
+  val names = params.mapTo(HashSet()) { it.name }
+  val patterns =
+      overrides.entries
+          .filter { (k, _) -> '*' in k && k !in names }
+          .sortedByDescending { (k, _) -> k.replace("*", "").length }
+          .map { (k, o) -> glob(k) to o }
+  return params.associate { p ->
+    val o =
+        overrides[p.name]
+            ?: patterns.firstOrNull { (pattern, _) -> pattern.matches(p.name) }?.second
+            ?: return@associate p.name to p
+    p.name to
+        ParamSpec(
+            p.name,
+            (o.min ?: p.range.start)..(o.max ?: p.range.endInclusive),
+            o.default ?: p.default,
+        )
+  }
+}
 
 /** A `*` pattern, where `*` matches any text. */
 internal fun glob(pattern: String) =

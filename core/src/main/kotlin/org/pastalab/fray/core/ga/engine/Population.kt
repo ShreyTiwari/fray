@@ -27,7 +27,8 @@ class RunRecord(
     val attributions: List<Attribution> = emptyList(),
     val outcome: Outcome = Outcome.Pass,
     val values: Map<String, Double> = emptyMap(),
-    val result: Any? = null,
+    /** The run's result as text, so that no program object (or its class loader) is kept. */
+    val result: String? = null,
 )
 
 /** A genome with its objective vector and niche (§1.1). */

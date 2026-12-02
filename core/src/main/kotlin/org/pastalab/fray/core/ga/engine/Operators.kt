@@ -38,6 +38,16 @@ interface Operator {
 
 private fun fresh(rng: Random) = Draws.unit(rng.nextLong())
 
+/**
+ * The parent's genome with only the explicit draws its run used (consulted or pinned), so that a
+ * line of `reset` or `swap` children does not accumulate draws no run reads.
+ */
+internal fun usedDraws(parent: Individual): Genome {
+  val consulted = parent.run.consulted.flatten().toHashSet()
+  val genome = parent.genome
+  return genome.copy(draws = genome.draws.filterKeys { it in consulted || it in genome.pinned })
+}
+
 /** Decision steps that fixed the parent's rarest new features, rarest first. */
 private fun aimed(parent: Individual, runsWith: (Attribution) -> Int): List<Int> =
     parent.run.attributions
@@ -94,9 +104,10 @@ class Reset(
     val pool = consulted.flatten().distinct().let { all -> all.filter(::inFocus).ifEmpty { all } }
     require(pool.isNotEmpty()) { "reset needs a parent whose run consulted draws" }
     while (chosen.size < minOf(count, pool.size)) chosen.add(pool[rng.nextInt(pool.size)])
-    return parent.genome.copy(
-        draws = parent.genome.draws + chosen.associateWith { fresh(rng) },
-        pinned = parent.genome.pinned - chosen,
+    val base = usedDraws(parent)
+    return base.copy(
+        draws = base.draws + chosen.associateWith { fresh(rng) },
+        pinned = base.pinned - chosen,
     )
   }
 }
@@ -228,7 +239,7 @@ class Swap(private val keys: Keys) : Operator {
         (attempts.filter { it.id == key.id }.maxOfOrNull { it.attempt } ?: key.attempt) -
             key.attempt
     return Keys.swap(
-        parent.genome,
+        usedDraws(parent),
         race.a,
         race.b,
         maxOf(span(race.a), span(race.b)),

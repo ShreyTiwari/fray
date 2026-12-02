@@ -2,6 +2,7 @@ package org.pastalab.fray.test.ga;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -20,6 +21,7 @@ import org.pastalab.fray.core.ga.interp.Keys;
 import org.pastalab.fray.core.ga.trace.Decision;
 import org.pastalab.fray.core.ga.trace.Event;
 import org.pastalab.fray.core.ga.trace.EventId;
+import org.pastalab.fray.core.ga.trace.EventNamer;
 import org.pastalab.fray.core.ga.trace.Outcome;
 import org.pastalab.fray.core.ga.trace.RunTrace;
 import org.pastalab.fray.core.ga.trace.ThreadId;
@@ -92,6 +94,8 @@ public class ImportTest {
           RunTrace decoded = decode(p.getValue(), imported(run));
           String where = scheduler + " on " + p.getKey();
           assertEquals(chosen(run.getKey()), chosen(decoded), where);
+          assertEquals(workerEvents(run.getKey()), workerEvents(decoded), where);
+          assertEquals(run.getKey().getOutcome(), decoded.getOutcome(), where);
           assertEquals(run.getKey().getResult(), decoded.getResult(), where);
         }
       }
@@ -117,9 +121,10 @@ public class ImportTest {
     } finally {
       LostUpdate.patched = false;
     }
-    List<EventId> recorded = ids(failing.getKey());
+    // Events at JDK sites ran with no program frame (thread teardown); they vary with JVM state.
+    List<EventId> recorded = inProgram(ids(failing.getKey()));
     Set<EventId> recordedSet = Set.copyOf(recorded);
-    List<EventId> kept = ids(patched).stream().filter(recordedSet::contains).toList();
+    List<EventId> kept = inProgram(ids(patched)).stream().filter(recordedSet::contains).toList();
     System.out.printf(
         "patched run: %d recorded events, %d events, %d new, found share %.3f%n",
         recorded.size(),
@@ -134,8 +139,23 @@ public class ImportTest {
         .filter(id -> !recordedSet.contains(id))
         .forEach(id -> System.out.println("new " + id));
     assertEquals(recorded, kept);
+    assertTrue(patched.getEvents().size() > kept.size(), "the patch added no event");
     assertEquals(1.0, lastFound);
     assertEquals(failing.getKey().getOutcome(), patched.getOutcome());
+  }
+
+  private static List<EventId> inProgram(List<EventId> ids) {
+    return ids.stream()
+        .filter(
+            id ->
+                EventNamer.Companion.getLIBRARIES().stream()
+                    .noneMatch(id.getSite().getMethod()::startsWith))
+        .toList();
+  }
+
+  /** The events of every thread but main, in order: the program's own interleaving. */
+  private static List<EventId> workerEvents(RunTrace trace) {
+    return ids(trace).stream().filter(id -> !id.getThread().getSpawnPath().equals("r")).toList();
   }
 
   private static List<EventId> ids(RunTrace trace) {

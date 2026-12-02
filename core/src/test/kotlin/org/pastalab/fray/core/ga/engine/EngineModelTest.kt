@@ -5,15 +5,25 @@ import kotlin.io.path.writeText
 import kotlin.math.floor
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.pastalab.fray.core.ga.GaSession
 import org.pastalab.fray.core.ga.config.GaConfigLoader
+import org.pastalab.fray.core.ga.genome.DrawKey
 import org.pastalab.fray.core.ga.genome.DrawSource
 import org.pastalab.fray.core.ga.genome.Genome
 import org.pastalab.fray.core.ga.genome.Scope
+import org.pastalab.fray.core.ga.trace.Event
+import org.pastalab.fray.core.ga.trace.EventId
 import org.pastalab.fray.core.ga.trace.Observation
+import org.pastalab.fray.core.ga.trace.Op
 import org.pastalab.fray.core.ga.trace.Outcome
 import org.pastalab.fray.core.ga.trace.RunTrace
+import org.pastalab.fray.core.ga.trace.Site
 import org.pastalab.fray.core.ga.trace.ThreadId
 
 /** The engine without Fray: a stub interpreter, and runs made up from the genome. */
@@ -37,7 +47,11 @@ class EngineModelTest {
   }
 
   /** A trace whose number of never-seen values, so its rarity, grows with gene `g`. */
-  private fun trace(genome: Genome, outcome: Outcome = Outcome.Pass): RunTrace {
+  private fun trace(
+      genome: Genome,
+      outcome: Outcome = Outcome.Pass,
+      result: Any? = null,
+  ): RunTrace {
     val g = genome.params["g"] ?: 0.5
     val n = 1 + floor(20 * g).toInt()
     val thread = ThreadId("r", "main")
@@ -46,7 +60,7 @@ class EngineModelTest {
         emptyList(),
         (0 until n).map { Observation(0, thread, "x", value++) },
         emptyList(),
-        null,
+        result,
         outcome,
     )
   }
@@ -76,12 +90,20 @@ class EngineModelTest {
   @Test
   fun immigrantWithoutImportCountsButDoesNotJoin() {
     val engine = engine("\"immigrant\": {\"share\": 0.9, \"from\": [\"pos\"]}")
-    repeat(100) { run(engine) }
-    val immigrants = engine.history.filter { it.operator == "immigrant" }
+    val immigrants = ArrayList<Long>()
+    repeat(100) {
+      val planned = engine.plan()
+      val trace = trace(planned.genome)
+      val before = engine.campaign.features("x")
+      engine.finish(planned, trace, 1_000_000)
+      if (planned.interpreter.name == "pos") {
+        immigrants.add(planned.runId)
+        assertEquals(before + trace.observations.size, engine.campaign.features("x"))
+      }
+    }
     assertTrue(immigrants.isNotEmpty())
-    assertEquals(100L, engine.campaign.runs)
     val members = engine.population.members.map { it.runId }.toSet()
-    assertTrue(immigrants.none { it.runId in members })
+    assertTrue(immigrants.none { it in members })
   }
 
   @Test
@@ -140,5 +162,90 @@ class EngineModelTest {
     val engine = engine("\"reseed\": 0, \"immigrant\": {\"from\": []}")
     repeat(30) { run(engine) }
     assertEquals(setOf("crossover"), engine.enabledOperators())
+  }
+
+  @Test
+  fun theDeterminismCheckDecodesOneGenomeTwice() {
+    val engine = engine("\"immigrant\": {\"from\": []}", GrowingStub::class.java)
+    val plans =
+        (0 until 4).map { i ->
+          engine.plan().also { if (i == 2) (engine.interpreter as GrowingStub).grow() }
+        }
+    assertEquals(plans[2].genome, plans[3].genome)
+  }
+
+  @Test
+  fun diagnosticsCountNichesNewSinceTheLastLine() {
+    val engine = engine("\"immigrant\": {\"from\": []}")
+    repeat(20) { run(engine) }
+    val line = buildJsonObject { engine.diagnostics(this) }
+    assertTrue(
+        line.getValue("niches").jsonObject.getValue("new").jsonPrimitive.int > 0,
+        line.toString(),
+    )
+  }
+
+  @Test
+  fun membersKeepTheirResultAsText() {
+    val engine = engine("\"immigrant\": {\"from\": []}")
+    repeat(5) {
+      val planned = engine.plan()
+      engine.finish(planned, trace(planned.genome, result = StringBuilder("history")), 1_000_000)
+    }
+    assertTrue(engine.population.members.all { it.run.result == "history" })
+  }
+
+  @Test
+  fun aReplayGenomeMustCoverEveryKey() {
+    val dir = Files.createTempDirectory("model")
+    val genome = dir.resolve("g.json")
+    genome.writeText(Genome(sources = listOf(DrawSource(Scope.Positions(0, 10), 1))).toJson())
+    val config = dir.resolve("ga.json")
+    config.writeText(
+        """{"task": {"program": {"classpath": "cp", "main": "Main"}, "resources": {"wall_clock": "1m", "cores": 1}},
+            "scheduler": {"interpreter": {"class": "${StubInterpreter::class.java.name}"}, "replay": "$genome"}}"""
+    )
+    val e =
+        assertFailsWith<IllegalArgumentException> {
+          GaSession(GaConfigLoader.load(config), dir, withEngine = true)
+        }
+    assertTrue("scheduler.replay" in e.message!!, e.message)
+  }
+
+  @Test
+  fun theFoundShareCountsOnlyEventsInTheProgram() {
+    val thread = ThreadId("r", "main")
+    val program = EventId(thread, Site("com.example.Main.run"), Op.WRITE, null, 0)
+    val jdk =
+        EventId(thread, Site("java.util.concurrent.ConcurrentHashMap.setTabAt"), Op.WRITE, null, 0)
+    val dir = Files.createTempDirectory("model")
+    val genome = dir.resolve("g.json")
+    val pins = setOf<DrawKey>(DrawKey.Event(program), DrawKey.Event(jdk))
+    genome.writeText(
+        Genome(
+                sources = listOf(DrawSource(Scope.All, 1)),
+                draws = pins.associateWith { 0.5 },
+                pinned = pins,
+            )
+            .toJson()
+    )
+    val config = dir.resolve("ga.json")
+    config.writeText(
+        """{"task": {"program": {"classpath": "cp", "main": "Main"}, "resources": {"wall_clock": "1m", "cores": 1}},
+            "scheduler": {"interpreter": {"class": "${StubInterpreter::class.java.name}"}, "replay": "$genome"}}"""
+    )
+    val engine = GaSession(GaConfigLoader.load(config), dir, withEngine = true).engine!!
+    engine.nextRun()
+    engine.runDone(
+        RunTrace(
+            emptyList(),
+            listOf(Event(0, program)),
+            emptyList(),
+            emptyList(),
+            null,
+            Outcome.Pass,
+        )
+    )
+    assertEquals(1.0, engine.importFound)
   }
 }

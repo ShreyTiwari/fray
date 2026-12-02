@@ -85,7 +85,7 @@ class PctInterpreter : FrayAdapter() {
     private set
 
   override fun configure(settings: ConfigSection?) {
-    maxStep = settings?.int("max_step")
+    maxStep = settings?.int("max_step")?.takeIf { it > 0 }
   }
 
   override fun next(previous: Scheduler?, rand: Randomness, genome: GenomeView): Scheduler {

@@ -103,22 +103,30 @@ class Keys @JvmOverloads constructor(private val shapeGroups: List<ShapeGroup> =
     return Candidate(thread, context, event, key, true)
   }
 
+  /**
+   * Written as plain loops: on Fray's JDK, the JIT compiled an equivalent chain of `filter`,
+   * `ifEmpty` and `minWith` so that a local read as null about once per campaign.
+   */
   override fun choose(decision: DecisionView): ThreadId {
-    val candidates = decision.pending.map { (t, e) -> candidate(t, e, decision) }
-    val nonRacing =
-        candidates.filter {
-          it.drawn &&
-              it.event.id.op != Op.YIELD &&
-              it.context?.pendingOperation is NonRacingOperation
-        }
-    val chosen =
-        nonRacing
-            .ifEmpty { candidates }
-            .minWith(compareBy<Candidate>({ it.key }, { it.context?.index ?: 0 }))
-    if (nonRacing.isEmpty()) redrawRacing(candidates, chosen)
+    val candidates = ArrayList<Candidate>(decision.pending.size)
+    for ((t, e) in decision.pending) candidates.add(candidate(t, e, decision))
+    var nonRacing: Candidate? = null
+    var any: Candidate? = null
+    for (c in candidates) {
+      val first =
+          c.drawn && c.event.id.op != Op.YIELD && c.context?.pendingOperation is NonRacingOperation
+      if (first && (nonRacing == null || before(c, nonRacing))) nonRacing = c
+      if (any == null || before(c, any)) any = c
+    }
+    val chosen = nonRacing ?: any!!
+    if (nonRacing == null) redrawRacing(candidates, chosen)
     ran(chosen)
     return chosen.thread
   }
+
+  /** The smaller key wins; on equal keys, Fray's thread index. */
+  private fun before(a: Candidate, b: Candidate): Boolean =
+      a.key < b.key || (a.key == b.key && (a.context?.index ?: 0) < (b.context?.index ?: 0))
 
   override fun single(view: DecisionView) {
     if (!imported) return

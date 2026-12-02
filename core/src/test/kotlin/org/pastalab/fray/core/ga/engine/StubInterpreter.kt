@@ -62,3 +62,14 @@ class ThrowingEvaluator : Evaluator {
 
   override fun score(run: Extracted, campaign: CampaignView) = emptyMap<String, Double>()
 }
+
+/** A stub whose parameter genes grow, as `keys` adds genes when it meets a new thread role. */
+class GrowingStub : StubInterpreter() {
+  private val extra = ArrayList<ParamSpec>()
+  override val params: List<ParamSpec>
+    get() = super.params + extra
+
+  fun grow() {
+    extra.add(ParamSpec("h${extra.size}", -6.0..6.0, 0.0))
+  }
+}

@@ -39,6 +39,7 @@ import org.pastalab.fray.core.ga.interp.buildInterpreter
 import org.pastalab.fray.core.ga.interp.effectiveParams
 import org.pastalab.fray.core.ga.interp.glob
 import org.pastalab.fray.core.ga.trace.EventId
+import org.pastalab.fray.core.ga.trace.EventNamer
 import org.pastalab.fray.core.ga.trace.Op
 import org.pastalab.fray.core.ga.trace.Outcome
 import org.pastalab.fray.core.ga.trace.RunTrace
@@ -130,11 +131,14 @@ class Engine(
   private val locality = HashMap<String, Pair<Double, Int>>()
   private val objectives = config.evaluators.filter { it.role == Role.OBJECTIVE }
   private val adapters = HashMap<String, Interpreter>()
-  private val seeds = s.seeding.imports.map(::readEntry)
-  private val replay = s.replay?.let(::readEntry)
+  private val seeds = s.seeding.imports.map { readEntry(it, "scheduler.seeding.import") }
+  private val replay = s.replay?.let { readEntry(it, "scheduler.replay") }
   private val replayInterpreter = replay?.let { interpreterFor(it.interpreter) }
   private val checkIndex = (seeds.size + warmup).toLong()
   private var checked: List<DecisionLog>? = null
+
+  /** Built once: genes an interpreter adds between the two check runs must not change it. */
+  private val checkGenome by lazy { randomGenome(checkIndex.toInt()) }
   private var planned = 0L
   private var finished = 0L
   private var generation = 0
@@ -154,7 +158,7 @@ class Engine(
   var determinism = if (replay != null) "off" else "pending"
     private set
 
-  /** For a genome with pinned draws, the share of its pinned events the last run met. */
+  /** For a genome with pinned draws, the share of its pinned program events the last run met. */
   var importFound: Double? = null
     private set
 
@@ -167,11 +171,16 @@ class Engine(
     private set
 
   /** A genome file, or a hall-of-fame entry with its interpreter. */
-  private fun readEntry(path: String): HallEntry {
+  private fun readEntry(path: String, key: String): HallEntry {
     val text = Path.of(path).readText()
     val json = HallOfFame.JSON.parseToJsonElement(text).jsonObject
-    return if ("genome" in json) HallOfFame.JSON.decodeFromJsonElement(HallEntry.serializer(), json)
-    else HallEntry("", -1, 0.0, s.interpreter, Genome.fromJson(text))
+    val entry =
+        if ("genome" in json) HallOfFame.JSON.decodeFromJsonElement(HallEntry.serializer(), json)
+        else HallEntry("", -1, 0.0, s.interpreter, Genome.fromJson(text))
+    require(entry.genome.sources.any { it.scope == Scope.All }) {
+      "$key: $path: the genome needs a draw source with scope `all`, so that every draw has a value"
+    }
+    return entry
   }
 
   private fun interpreterFor(c: InterpreterConfig): Interpreter =
@@ -190,8 +199,7 @@ class Engine(
           replay != null -> entryRun(replay, replayInterpreter!!)
           index < seeds.size ->
               seeds[index.toInt()].let { entryRun(it, interpreterFor(it.interpreter)) }
-          index == checkIndex || index == checkIndex + 1 ->
-              main(randomGenome(checkIndex.toInt()), null, emptyList())
+          index == checkIndex || index == checkIndex + 1 -> main(checkGenome, null, emptyList())
           index < generationSize ->
               if (index % 2 == 1L && immigrant.from.isNotEmpty()) immigrantRun(null)
               else random(index)
@@ -321,7 +329,14 @@ class Engine(
   private fun done(trace: RunTrace) {
     val run = current ?: return
     lastRun = run
-    val pinned = run.genome.pinned.mapNotNullTo(HashSet()) { (it as? DrawKey.Event)?.id }
+    // Events at JDK or Kotlin sites ran with no program frame on the stack (thread teardown, class
+    // loading); whether they recur depends on JVM-wide state, so they do not count.
+    val pinned =
+        run.genome.pinned.mapNotNullTo(HashSet()) { key ->
+          (key as? DrawKey.Event)?.id?.takeIf { id ->
+            EventNamer.LIBRARIES.none { id.site.method.startsWith(it) }
+          }
+        }
     if (pinned.isNotEmpty()) {
       val seen = trace.events.mapTo(HashSet()) { it.id }
       importFound = pinned.count { it in seen }.toDouble() / pinned.size
@@ -473,7 +488,7 @@ class Engine(
         feedback.newFeatures,
         trace.outcome,
         feedback.values,
-        trace.result,
+        trace.result?.toString(),
     )
   }
 
@@ -594,7 +609,6 @@ class Engine(
       population.members.forEach { it.niche = population.nicheOf(descriptor(it)) }
     }
     population.rank()
-    newNiches = 0
     operators.filterIsInstance<Eda>().forEach { it.refit(population) }
   }
 
@@ -617,6 +631,7 @@ class Engine(
       put("count", population.niches)
       put("new", newNiches)
     }
+    newNiches = 0
     val probabilities = credit.probabilities(enabledOperators())
     o.putJsonObject("operators") {
       for (op in operators) {
