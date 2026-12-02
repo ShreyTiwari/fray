@@ -1,6 +1,7 @@
 package org.pastalab.fray.core.ga.engine
 
 import java.nio.file.Files
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.math.floor
 import kotlin.test.Test
@@ -13,6 +14,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.pastalab.fray.core.ga.GaSession
 import org.pastalab.fray.core.ga.config.GaConfigLoader
+import org.pastalab.fray.core.ga.config.RatingsUse
 import org.pastalab.fray.core.ga.genome.DrawKey
 import org.pastalab.fray.core.ga.genome.DrawSource
 import org.pastalab.fray.core.ga.genome.Genome
@@ -247,5 +249,48 @@ class EngineModelTest {
         )
     )
     assertEquals(1.0, engine.importFound)
+  }
+
+  private fun ratingsConfig(dir: java.nio.file.Path, scheduler: String): java.nio.file.Path {
+    val file = dir.resolve("r.conf")
+    file.writeText("com.example.Main.log 0.95\n")
+    val config = dir.resolve("ga.json")
+    config.writeText(
+        """{"task": {"program": {"classpath": "cp", "main": "Main"}, "resources": {"wall_clock": "1m", "cores": 1}},
+            "scheduler": {"interpreter": {"class": "${StubInterpreter::class.java.name}"},
+                          "ratings": {"file": "$file", "use": "gate"}$scheduler}}"""
+    )
+    return config
+  }
+
+  @Test
+  fun aReplayedEntryKeepsItsRatings() {
+    val dir = Files.createTempDirectory("model")
+    val entry = dir.resolve("entry.json")
+    entry.writeText(
+        """{"signature": "x", "run": 3, "wall_s": 1.0,
+            "interpreter": {"class": "${StubInterpreter::class.java.name}", "settings": {"max_step": 5}},
+            "genome": {"sources": [{"scope": {"type": "all"}, "seed": 1}]}}"""
+    )
+    val engine =
+        GaSession(
+                GaConfigLoader.load(ratingsConfig(dir, """, "replay": "$entry"""")),
+                dir,
+                withEngine = true,
+            )
+            .engine!!
+    assertEquals(RatingsUse.GATE, engine.ratingUse(engine.plan()))
+  }
+
+  @Test
+  fun ratingsByAnInterpreterThatIgnoresThemAreRejected() {
+    val dir = Files.createTempDirectory("model")
+    val config = ratingsConfig(dir, "")
+    config.writeText(config.readText().replace("\"use\": \"gate\"", "\"use\": \"interpreter\""))
+    val e =
+        assertFailsWith<IllegalArgumentException> {
+          GaSession(GaConfigLoader.load(config), dir, withEngine = true)
+        }
+    assertTrue("scheduler.ratings.use" in e.message!!, e.message)
   }
 }

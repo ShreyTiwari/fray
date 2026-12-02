@@ -148,4 +148,25 @@ class OperatorsTest {
     assertTrue(DrawKey.Position(9) !in child.draws, child.draws.toString())
     assertTrue(child.draws.keys.all { it in consulted.flatten() }, child.draws.toString())
   }
+
+  @Test
+  fun crossoverKeepsTheGateDrawsOfDecisionsInsideItsScope() {
+    val x = DrawKey.Event(event("r.0", "X"))
+    val y = DrawKey.Event(event("r.1", "Y"))
+    val gate0 = DrawKey.Named("gate", 0)
+    val gate1 = DrawKey.Named("gate", 1)
+    val used = RunRecord(consulted = listOf(listOf(x, gate0), listOf(y, gate1)))
+    val a = Genome(sources = listOf(DrawSource(Scope.All, 11)))
+    val b = Genome(sources = listOf(DrawSource(Scope.All, 22)))
+    val child =
+        Crossover { specs }
+            .child(
+                individual(a, used),
+                individual(b, used),
+                Scope.Events(resource = "X"),
+                Random(3),
+            )
+    assertEquals(a.draw(gate0), child.draw(gate0))
+    assertEquals(b.draw(gate1), child.draw(gate1))
+  }
 }

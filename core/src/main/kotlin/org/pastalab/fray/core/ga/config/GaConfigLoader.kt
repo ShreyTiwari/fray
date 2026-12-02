@@ -14,6 +14,7 @@ import kotlinx.serialization.json.JsonObject
 
 object GaConfigLoader {
   private val BASELINE = Regex("random|pos|surw|pct\\d*")
+  private val EVALUATOR_BUCKETING = Regex("exact|log2|width\\([1-9]\\d*\\)")
   private val BUCKETING = Regex("exact|log2|width\\([0-9.eE+-]+\\)|quantiles\\(\\d+\\)")
 
   private val ENGINE_OWNED =
@@ -86,6 +87,17 @@ object GaConfigLoader {
     for (b in froms.flatMap { it.immigrant.from }) {
       require(BASELINE.matches(b)) {
         "scheduler.operators.immigrant.from: unknown baseline '$b' (random, pos, surw, pct, pct<depth>)"
+      }
+    }
+    val ratings = listOf(s.ratings) + s.islands.mapNotNull { it.ratings }
+    for (r in ratings) {
+      require(r.floor > 0 && r.floor <= 1) {
+        "scheduler.ratings.floor (${r.floor}) must be in (0, 1], so that no switch is impossible"
+      }
+    }
+    for (e in c.evaluators.filter { it.use == "coverage" }) {
+      require(EVALUATOR_BUCKETING.matches(e.bucket)) {
+        "evaluators.${e.name}.bucket: unknown bucketing '${e.bucket}' (exact, log2, width(w) with w a positive whole number)"
       }
     }
     val evaluators = c.evaluators.map { it.name }.toSet()

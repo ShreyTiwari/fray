@@ -96,4 +96,20 @@ class RatingsTest {
     assertFalse((1..1000).any { Ratings.keeps(it / 1001.0, 1.0) })
     assertEquals(3.0, Ratings.stickiness(3.0, 1.0))
   }
+
+  @Test
+  fun aTrailingCommentAndAByteOrderMarkAreAccepted() {
+    val ratings =
+        Ratings.parse("\uFEFFcom.example.A.log    0.9   # why\ncom.example.B.log 0.5\n", 0.01)
+    assertEquals(mapOf("com.example.A.log" to 0.9, "com.example.B.log" to 0.5), ratings.confidence)
+  }
+
+  @Test
+  fun aMethodListedTwiceIsRejected() {
+    val e =
+        kotlin.test.assertFailsWith<IllegalArgumentException> {
+          Ratings.parse("com.example.A.log 0.9\ncom.example.A.log 0.5\n", 0.01)
+        }
+    assertTrue("line 2" in e.message!! && "com.example.A.log" in e.message!!, e.message)
+  }
 }

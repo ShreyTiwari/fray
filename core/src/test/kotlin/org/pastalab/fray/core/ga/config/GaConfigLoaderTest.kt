@@ -111,4 +111,26 @@ class GaConfigLoaderTest {
     val m = rejected(""""scheduler": {"population": {"size": 2, "generation": 2}}""")
     assertTrue("scheduler.niches.max" in m, m)
   }
+
+  @Test
+  fun aRatingsFloorOutsideZeroToOneIsRejected() {
+    for (floor in listOf("0", "-0.1", "1.5")) {
+      val m = rejected(""""scheduler": {"ratings": {"floor": $floor}}""")
+      assertTrue("scheduler.ratings.floor" in m, m)
+    }
+  }
+
+  @Test
+  fun anUnknownEvaluatorBucketIsRejected() {
+    val m =
+        rejected(
+            """"evaluators": [{"name": "c", "use": "coverage", "kind": "state", "key": "c", "role": "objective", "bucket": "cubes"}]"""
+        )
+    assertTrue("evaluators.c.bucket" in m && "cubes" in m, m)
+    val fraction =
+        rejected(
+            """"evaluators": [{"name": "c", "use": "coverage", "kind": "state", "key": "c", "role": "objective", "bucket": "width(0.5)"}]"""
+        )
+    assertTrue("width(0.5)" in fraction, fraction)
+  }
 }

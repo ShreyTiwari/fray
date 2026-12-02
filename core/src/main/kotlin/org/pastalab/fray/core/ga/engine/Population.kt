@@ -15,6 +15,9 @@ data class Race(
     val threadA: ThreadId,
     val b: DrawKey.Event,
     val threadB: ThreadId,
+    /** The ratings the interpreter saw for the two events (1 unless it applies ratings). */
+    val ratingA: Double = 1.0,
+    val ratingB: Double = 1.0,
 )
 
 /** What operators need from an individual's run. */

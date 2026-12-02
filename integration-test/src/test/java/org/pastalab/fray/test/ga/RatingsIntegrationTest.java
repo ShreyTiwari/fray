@@ -11,6 +11,8 @@ import org.junit.jupiter.api.io.TempDir;
 import org.pastalab.fray.core.command.SystemTimeDelegateType;
 import org.pastalab.fray.core.ga.DecisionLog;
 import org.pastalab.fray.core.ga.GaInstaller;
+import org.pastalab.fray.core.ga.RunDecoder;
+import org.pastalab.fray.core.ga.genome.DrawKey;
 import org.pastalab.fray.core.ga.trace.Decision;
 import org.pastalab.fray.core.ga.trace.Event;
 import org.pastalab.fray.core.ga.trace.ThreadId;
@@ -20,12 +22,19 @@ public class RatingsIntegrationTest {
 
   static final String LOG = "org.pastalab.fray.test.ga.NoisyLogger.log";
 
-  private record Measured(double rate, GaRun run) {}
+  static final String THREE = "org.pastalab.fray.test.ga.ThreeLoggers.log";
+
+  private record Measured(double rate, GaRun run, int gateDraws) {}
+
+  private String ratings(String method, String use) throws Exception {
+    Path file = Files.createTempFile(tempDir, "deprioritize", ".conf");
+    Files.writeString(
+        file, "# test\n" + method + "    0.95\n    # appends to a log nobody reads\n");
+    return "\"ratings\": {\"file\": \"" + file + "\", \"use\": \"" + use + "\"}";
+  }
 
   private String ratings(String use) throws Exception {
-    Path file = tempDir.resolve("NoisyLogger.deprioritize.conf");
-    Files.writeString(file, "# test\n" + LOG + "    0.95\n    # appends to a log nobody reads\n");
-    return "\"ratings\": {\"file\": \"" + file + "\", \"use\": \"" + use + "\"}";
+    return ratings(LOG, use);
   }
 
   /**
@@ -33,12 +42,19 @@ public class RatingsIntegrationTest {
    * share at which another thread is chosen.
    */
   private Measured measure(String config) throws Exception {
+    return measure(() -> NoisyLogger.main(null), LOG, config, 0);
+  }
+
+  /** As above, for [method]; with [threads] above 0, only at decisions with that many enabled. */
+  private Measured measure(GaRun.Program program, String method, String config, int threads)
+      throws Exception {
     int[] at = {0};
     int[] switched = {0};
+    int[] gates = {0};
     GaRun run =
         GaRun.run(
             tempDir,
-            () -> NoisyLogger.main(null),
+            program,
             300,
             DecodeTest.engine(),
             config,
@@ -46,19 +62,26 @@ public class RatingsIntegrationTest {
             null,
             SystemTimeDelegateType.MOCK,
             trace -> {
-              List<DecisionLog> logs =
-                  GaInstaller.INSTANCE.getSession().getEngine().getLastRun().getDecisions();
+              RunDecoder decoder = GaInstaller.INSTANCE.getSession().getEngine().getLastRun();
+              List<DecisionLog> logs = decoder.getDecisions();
+              for (List<DrawKey> keys : decoder.getConsulted()) {
+                for (DrawKey key : keys) {
+                  if (key instanceof DrawKey.Named n && n.getName().equals("gate")) gates[0]++;
+                }
+              }
               List<Decision> decisions = trace.getDecisions();
               for (int i = 0; i < decisions.size(); i++) {
                 ThreadId last = logs.get(i).getRanLast();
                 Event pending = last == null ? null : decisions.get(i).getPending().get(last);
-                if (pending == null || !pending.getId().getSite().getMethod().equals(LOG)) continue;
+                if (pending == null || !pending.getId().getSite().getMethod().equals(method))
+                  continue;
+                if (threads > 0 && decisions.get(i).getPending().size() != threads) continue;
                 at[0]++;
                 if (!decisions.get(i).getChosen().equals(last)) switched[0]++;
               }
             },
             true);
-    return new Measured((double) switched[0] / at[0], run);
+    return new Measured((double) switched[0] / at[0], run, gates[0]);
   }
 
   private void check(String name, Measured off, Measured on) throws Exception {
@@ -82,6 +105,24 @@ public class RatingsIntegrationTest {
     check(
         "keys",
         measure(KeysTest.keys(KeysTest.NEUTRAL, ratings("off"))),
-        measure(KeysTest.keys(KeysTest.NEUTRAL, ratings("auto"))));
+        measure(KeysTest.keys(KeysTest.NEUTRAL, ratings("interpreter"))));
+  }
+
+  /**
+   * The real gate under the random interpreter, at decisions where three threads are enabled and
+   * the one that ran last is about to enter the log: it switches with probability s · 2/3, about
+   * 0.04 for s = 0.0595.
+   */
+  @Test
+  public void gateSwitchRateWithTheRandomInterpreter() throws Exception {
+    Measured gate =
+        measure(
+            () -> ThreeLoggers.main(null),
+            THREE,
+            DecodeTest.config(DecodeTest.named("random"), ratings(THREE, "gate")),
+            3);
+    System.out.printf("random with the gate: switch rate %.4f%n", gate.rate());
+    assertTrue(gate.rate() >= 0.03 && gate.rate() <= 0.05, "switch rate " + gate.rate());
+    assertTrue(gate.gateDraws() > 0, "no gate draw was recorded");
   }
 }

@@ -56,6 +56,8 @@ class Planned(
     /** The operator that made the genome; null for random genomes, seeds, checks and replays. */
     val operator: String?,
     val parents: List<Individual>,
+    /** How ratings act on this run: never on a baseline immigrant. */
+    val ratingUse: RatingsUse = RatingsUse.OFF,
 ) {
   var runId = -1L
 }
@@ -77,23 +79,31 @@ class Engine(
 ) {
   private val s = config.scheduler
 
+  init {
+    require(ratings == null || s.ratings.use != RatingsUse.INTERPRETER || interpreter.usesRatings) {
+      "scheduler.ratings.use: interpreter, but ${interpreter.name} does not apply ratings; " +
+          "use gate or auto"
+    }
+  }
+
   /**
-   * How ratings act (§2.5): `auto` is `interpreter` if the interpreter applies them, else `gate`.
+   * How ratings act on runs of [i] (§2.5): `auto` is `interpreter` if [i] applies them, else
+   * `gate`.
    */
-  private val ratingUse =
+  private fun ratingUseFor(i: Interpreter): RatingsUse =
       when {
         ratings == null -> RatingsUse.OFF
         s.ratings.use == RatingsUse.AUTO ->
-            if (interpreter.usesRatings) RatingsUse.INTERPRETER else RatingsUse.GATE
+            if (i.usesRatings) RatingsUse.INTERPRETER else RatingsUse.GATE
+        s.ratings.use == RatingsUse.INTERPRETER && !i.usesRatings -> RatingsUse.GATE
         else -> s.ratings.use
       }
 
-  /** Ratings act on the island's interpreter; a baseline immigrant stays a plain baseline. */
-  internal fun ratingUse(plan: Planned): RatingsUse =
-      if (plan.interpreter === interpreter) ratingUse else RatingsUse.OFF
+  /** Ratings act on the island's runs, seeds and replays; a baseline immigrant stays a baseline. */
+  internal fun ratingUse(plan: Planned): RatingsUse = plan.ratingUse
 
-  private val choicePoints = HashMap<String, Int>()
-  private val featuresFixed = HashMap<String, Int>()
+  private val choicePoints = HashMap<String, Long>()
+  private val featuresFixed = HashMap<String, Long>()
   private var decisionsSeen = 0L
   private val rng = Random(s.seed)
   private val generationSize = s.population.generation
@@ -232,10 +242,18 @@ class Engine(
   }
 
   private fun main(genome: Genome, operator: String?, parents: List<Individual>) =
-      Planned(genome, interpreter, s.interpreter, specsOf(interpreter), operator, parents)
+      Planned(
+          genome,
+          interpreter,
+          s.interpreter,
+          specsOf(interpreter),
+          operator,
+          parents,
+          ratingUseFor(interpreter),
+      )
 
   private fun entryRun(entry: HallEntry, i: Interpreter) =
-      Planned(entry.genome, i, entry.interpreter, specsOf(i), null, emptyList())
+      Planned(entry.genome, i, entry.interpreter, specsOf(i), null, emptyList(), ratingUseFor(i))
 
   private fun random(index: Long) = main(randomGenome(index.toInt()), null, emptyList())
 
@@ -448,7 +466,7 @@ class Engine(
               feedback.runId,
               genome,
               objectivesOf(feedback.scores),
-              record(trace, feedback, genome, main),
+              record(trace, feedback, genome, main, plan.ratingUse == RatingsUse.INTERPRETER),
           )
       plan.operator?.let { recordLocality(it, child, plan.parents) }
       val removed = population.add(child, descriptor(child))
@@ -474,9 +492,13 @@ class Engine(
             ?.mapTo(HashSet()) { it.id.site.method }
             ?.filter { it in r.confidence } ?: emptyList()
     decisionsSeen += trace.decisions.size
-    for (d in trace.decisions.indices) listedAt(d).forEach { choicePoints.merge(it, 1, Int::plus) }
+    for (d in trace.decisions.indices) listedAt(d).forEach {
+      choicePoints.merge(it, 1L, Long::plus)
+    }
     for (a in feedback.newFeatures) {
-      a.decidedAt?.let { step -> listedAt(step).forEach { featuresFixed.merge(it, 1, Int::plus) } }
+      a.decidedAt?.let { step ->
+        listedAt(step).forEach { featuresFixed.merge(it, 1L, Long::plus) }
+      }
     }
   }
 
@@ -510,12 +532,18 @@ class Engine(
       feedback: RunFeedback,
       genome: Genome,
       decoder: RunDecoder?,
+      rated: Boolean,
   ): RunRecord {
     val consulted = decoder?.consulted ?: importedConsulted(trace, genome)
     val decisions = decoder?.decisions ?: importedDecisions(trace)
     val races =
         if (operators.any { OperatorInput.RACES in it.needs }) {
-          races(trace, consulted, feedback.newFeatures.mapNotNullTo(HashSet()) { it.decidedAt })
+          races(
+              trace,
+              consulted,
+              feedback.newFeatures.mapNotNullTo(HashSet()) { it.decidedAt },
+              rated,
+          )
         } else {
           emptyList()
         }
@@ -559,6 +587,7 @@ class Engine(
       trace: RunTrace,
       consulted: List<List<DrawKey>>,
       aimed: Set<Int>,
+      rated: Boolean,
   ): List<Race> {
     val kept = ArrayList<Race>()
     val atAims = ArrayList<Race>()
@@ -574,7 +603,11 @@ class Engine(
           val (ta, a) = pending[i]
           val (tb, b) = pending[j]
           if (!trace.conflicts(a, b) && !trace.conflicts(b, a)) continue
-          val race = Race(d, keys[a.id] ?: continue, ta, keys[b.id] ?: continue, tb)
+          val ka = keys[a.id] ?: continue
+          val kb = keys[b.id] ?: continue
+          // The ratings the interpreter saw, so that swap's exchanged keys match its keys.
+          val race =
+              Race(d, ka, ta, kb, tb, if (rated) a.rating else 1.0, if (rated) b.rating else 1.0)
           if (d in aimed) {
             atAims.add(race)
             continue

@@ -23,17 +23,18 @@ class Ratings(val confidence: Map<String, Double>, val floor: Double) {
 
     fun load(path: Path, floor: Double): Ratings = parse(path.readText(), floor)
 
-    /** One method and its confidence per line; `#` starts a comment line. */
+    /** One method and its confidence per line; `#` starts a comment, on its own line or after. */
     fun parse(text: String, floor: Double): Ratings {
       val entries = LinkedHashMap<String, Double>()
-      for ((i, raw) in text.lines().withIndex()) {
-        val line = raw.trim()
-        if (line.isEmpty() || line.startsWith("#")) continue
+      for ((i, raw) in text.removePrefix("\uFEFF").lines().withIndex()) {
+        val line = raw.substringBefore('#').trim()
+        if (line.isEmpty()) continue
         val parts = line.split(Regex("\\s+"))
         val c = parts.getOrNull(1)?.toDoubleOrNull()
         require(parts.size == 2 && c != null && c > 0 && c <= 1) {
           "ratings line ${i + 1}: expected a method and a confidence in (0, 1], got '$line'"
         }
+        require(parts[0] !in entries) { "ratings line ${i + 1}: ${parts[0]} is listed twice" }
         entries[parts[0]] = c
       }
       return Ratings(entries, floor)

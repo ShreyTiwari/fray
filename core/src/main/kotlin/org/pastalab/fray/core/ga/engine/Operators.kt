@@ -170,8 +170,16 @@ class Crossover(private val params: () -> Map<String, ParamSpec>) : Operator {
    */
   fun child(a: Individual, b: Individual, scope: Scope, rng: Random): Genome {
     fun used(x: Individual) = x.run.consulted.flatten().toSet() + x.genome.pinned
-    val fromA = used(a).filter(scope::matches)
-    val fromB = used(b).filterNot(scope::matches)
+    // A decision whose draws are all in A's scope keeps A's engine draws there (the gate's).
+    val claimed = HashSet<DrawKey>()
+    for (keys in a.run.consulted) {
+      val draws = keys.filter { it !is DrawKey.Named }
+      if (draws.isNotEmpty() && draws.all(scope::matches)) {
+        claimed.addAll(keys.filterIsInstance<DrawKey.Named>())
+      }
+    }
+    val fromA = used(a).filter { scope.matches(it) || it in claimed }
+    val fromB = used(b).filterNot { scope.matches(it) || it in claimed }
     val draws = LinkedHashMap<DrawKey, Double>()
     fromA.forEach { draws[it] = a.genome.draw(it) }
     fromB.forEach { draws[it] = b.genome.draw(it) }
@@ -243,8 +251,20 @@ class Swap(private val keys: Keys) : Operator {
         race.a,
         race.b,
         maxOf(span(race.a), span(race.b)),
-        keys.factor(parent.genome, race.threadA, race.threadA == ranLast, context.specOf),
-        keys.factor(parent.genome, race.threadB, race.threadB == ranLast, context.specOf),
+        keys.factor(
+            parent.genome,
+            race.threadA,
+            race.threadA == ranLast,
+            context.specOf,
+            race.ratingA,
+        ),
+        keys.factor(
+            parent.genome,
+            race.threadB,
+            race.threadB == ranLast,
+            context.specOf,
+            race.ratingB,
+        ),
     )
   }
 }

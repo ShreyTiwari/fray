@@ -71,4 +71,33 @@ class KeysSwapTest {
       assertTrue(u > 0.0 && u < 1.0, "$key = $u")
     }
   }
+
+  @Test
+  fun swapReversesARaceWonByARatedStickyThread() {
+    fun winner(genome: Genome): ThreadId {
+      val keys = Keys()
+      keys.begin(GenomeReader(genome, specOf))
+      val pending = mapOf(a to Event(0, ea, rating = 0.05), b to Event(0, eb))
+      return keys.choose(DecisionView(0, pending, ranLast = a))
+    }
+    var checked = 0
+    for (seed in 0L until 200L) {
+      val parent = Genome(sources = listOf(DrawSource(Scope.All, seed)))
+      if (winner(parent) != a) continue
+      val keys = Keys()
+      keys.begin(GenomeReader(parent, specOf))
+      val child =
+          Keys.swap(
+              parent,
+              DrawKey.Event(ea),
+              DrawKey.Event(eb),
+              0,
+              keys.factor(parent, a, true, specOf, rating = 0.05),
+              keys.factor(parent, b, false, specOf),
+          )
+      assertEquals(b, winner(child), "seed $seed")
+      checked++
+    }
+    assertTrue(checked > 0)
+  }
 }

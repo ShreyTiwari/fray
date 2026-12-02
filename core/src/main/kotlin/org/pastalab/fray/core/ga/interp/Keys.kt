@@ -168,18 +168,24 @@ constructor(
   }
 
   /**
-   * The divisor `w · λ` of [thread]'s unpinned keys under [genome], with λ if it [ranLast]; genes
-   * the genome lacks take their defaults from [specOf].
+   * The divisor `w · λ` of [thread]'s unpinned keys under [genome], with λ if it [ranLast], divided
+   * by the switch weight of its event's [rating]; genes the genome lacks take their defaults from
+   * [specOf].
    */
+  @JvmOverloads
   fun factor(
       genome: Genome,
       thread: ThreadId,
       ranLast: Boolean,
       specOf: (String) -> ParamSpec?,
+      rating: Double = 1.0,
   ): Double {
     val group = group(thread.name)
     fun gene(name: String) = genome.params[name] ?: specOf(name)?.default ?: 0.0
-    return exp(gene(weight(group))) * if (ranLast) exp(gene(stickiness(group))) else 1.0
+    if (!ranLast) return exp(gene(weight(group)))
+    val stick =
+        Ratings.stickiness(exp(gene(stickiness(group))), Ratings.switchWeight(rating, ratingsFloor))
+    return exp(gene(weight(group))) * stick
   }
 
   private fun factors(thread: ThreadId): Pair<Double, Double> {

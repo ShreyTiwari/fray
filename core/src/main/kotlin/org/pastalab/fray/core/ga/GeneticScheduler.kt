@@ -123,7 +123,9 @@ class RunDecoder internal constructor(val engine: Engine, val planned: Planned, 
       // §2.5's gate: the thread that ran last keeps running with probability 1 − s.
       val r = ratings!!
       val s = r.switchWeight(r.rating(pending.getValue(ranLast!!).id.site.method))
-      if (Ratings.keeps(genome.draw(DrawKey.Named("gate", step)), s)) thread = last
+      // The draw goes into the decision's keys, so that crossover and reset carry or change it; a
+      // method the file does not list (s = 1) is never kept, so it takes no draw.
+      if (s < 1 && Ratings.keeps(reader.draw(DrawKey.Named("gate", step)), s)) thread = last
     }
     if (engine.epsilon > 0 && !replaying) {
       val u = genome.draw(DrawKey.Named("eps", step))
