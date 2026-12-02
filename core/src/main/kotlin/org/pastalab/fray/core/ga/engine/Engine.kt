@@ -22,6 +22,7 @@ import org.pastalab.fray.core.ga.GeneticScheduler
 import org.pastalab.fray.core.ga.RunDecoder
 import org.pastalab.fray.core.ga.config.GaConfig
 import org.pastalab.fray.core.ga.config.InterpreterConfig
+import org.pastalab.fray.core.ga.config.RatingsUse
 import org.pastalab.fray.core.ga.config.Role
 import org.pastalab.fray.core.ga.eval.Attribution
 import org.pastalab.fray.core.ga.eval.Campaign
@@ -72,8 +73,28 @@ class Engine(
     private val diagnostics: Diagnostics?,
     report: Path?,
     private val logger: FrayLogger?,
+    val ratings: Ratings? = null,
 ) {
   private val s = config.scheduler
+
+  /**
+   * How ratings act (§2.5): `auto` is `interpreter` if the interpreter applies them, else `gate`.
+   */
+  private val ratingUse =
+      when {
+        ratings == null -> RatingsUse.OFF
+        s.ratings.use == RatingsUse.AUTO ->
+            if (interpreter.usesRatings) RatingsUse.INTERPRETER else RatingsUse.GATE
+        else -> s.ratings.use
+      }
+
+  /** Ratings act on the island's interpreter; a baseline immigrant stays a plain baseline. */
+  internal fun ratingUse(plan: Planned): RatingsUse =
+      if (plan.interpreter === interpreter) ratingUse else RatingsUse.OFF
+
+  private val choicePoints = HashMap<String, Int>()
+  private val featuresFixed = HashMap<String, Int>()
+  private var decisionsSeen = 0L
   private val rng = Random(s.seed)
   private val generationSize = s.population.generation
   private val warmup = s.determinism.warmupRuns
@@ -400,6 +421,7 @@ class Engine(
         }
     plan.runId = feedback.runId
     val added = campaign.evaluators.keys.sumOf { campaign.features(it) } > before
+    ratings?.let { countRatings(it, trace, feedback) }
     val imported =
         if (plan.interpreter === interpreter) null
         else interpreter.importRun(trace)?.withRuntimeOf(plan.genome)
@@ -439,6 +461,22 @@ class Engine(
     plan.operator?.let { op ->
       val reward = (if (entered || added) 1.0 else 0.0) / maxOf(wallNanos / 1e9, MIN_SECONDS)
       credit.reward(op, reward, enabledOperators())
+    }
+  }
+
+  /** For the ratings check (§4.3): listed methods' choice points, and new features they fixed. */
+  private fun countRatings(r: Ratings, trace: RunTrace, feedback: RunFeedback) {
+    fun listedAt(step: Int) =
+        trace.decisions
+            .getOrNull(step)
+            ?.pending
+            ?.values
+            ?.mapTo(HashSet()) { it.id.site.method }
+            ?.filter { it in r.confidence } ?: emptyList()
+    decisionsSeen += trace.decisions.size
+    for (d in trace.decisions.indices) listedAt(d).forEach { choicePoints.merge(it, 1, Int::plus) }
+    for (a in feedback.newFeatures) {
+      a.decidedAt?.let { step -> listedAt(step).forEach { featuresFixed.merge(it, 1, Int::plus) } }
     }
   }
 
@@ -620,6 +658,21 @@ class Engine(
       put("engine_errors", engineErrors)
       put("determinism", determinism)
       importFound?.let { put("import_found", it) }
+    }
+    ratings?.let { r ->
+      o.putJsonObject("ratings") {
+        for ((method, c) in r.confidence) {
+          putJsonObject(method) {
+            put("confidence", c)
+            put(
+                "choice_share",
+                if (decisionsSeen > 0) (choicePoints[method] ?: 0).toDouble() / decisionsSeen
+                else 0.0,
+            )
+            put("features_fixed", featuresFixed[method] ?: 0)
+          }
+        }
+      }
     }
     if (replay != null) return
     val members = population.members

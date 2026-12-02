@@ -7,6 +7,7 @@ import org.pastalab.fray.core.concurrency.operations.NonRacingOperation
 import org.pastalab.fray.core.concurrency.operations.RacingOperation
 import org.pastalab.fray.core.ga.config.ShapeGroup
 import org.pastalab.fray.core.ga.engine.Operator
+import org.pastalab.fray.core.ga.engine.Ratings
 import org.pastalab.fray.core.ga.engine.Swap
 import org.pastalab.fray.core.ga.eval.Need
 import org.pastalab.fray.core.ga.genome.DrawKey
@@ -26,11 +27,17 @@ import org.pastalab.fray.core.ga.trace.ThreadId
  * that races with no other. Unpinned keys are `-ln(draw) / (w · λ)`, with λ only for the thread
  * that ran last; an imported (pinned) key is the event's place in the recorded run.
  */
-class Keys @JvmOverloads constructor(private val shapeGroups: List<ShapeGroup> = emptyList()) :
-    Interpreter, SeesEveryCall {
+class Keys
+@JvmOverloads
+constructor(
+    private val shapeGroups: List<ShapeGroup> = emptyList(),
+    /** The ratings' floor (`scheduler.ratings.floor`), for each event's switch weight. */
+    private val ratingsFloor: Double = 0.01,
+) : Interpreter, SeesEveryCall {
   override val name = "keys"
   override val needs = setOf(Need.SITES, Need.EVENTS, Need.DECISIONS)
   override val operators: List<Operator> = listOf(Swap(this))
+  override val usesRatings = true
 
   private var delta = 1e-9
   private var maxGroups = 20
@@ -99,7 +106,11 @@ class Keys @JvmOverloads constructor(private val shapeGroups: List<ShapeGroup> =
       return Candidate(thread, context, event, (lastKey[thread] ?: 0.0) + delta, false)
     }
     val (w, lambda) = factors(thread)
-    val key = -ln(genome.draw(draw)) / (w * if (thread == view.ranLast) lambda else 1.0)
+    // λ = stickiness / s (§2.3): a rated event's thread keeps running longer.
+    val stick =
+        if (thread != view.ranLast) 1.0
+        else Ratings.stickiness(lambda, Ratings.switchWeight(event.rating, ratingsFloor))
+    val key = -ln(genome.draw(draw)) / (w * stick)
     return Candidate(thread, context, event, key, true)
   }
 

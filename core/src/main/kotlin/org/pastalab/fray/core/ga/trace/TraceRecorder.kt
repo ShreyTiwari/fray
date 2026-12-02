@@ -17,8 +17,13 @@ import org.pastalab.fray.runtime.FrayProbe
 import org.pastalab.fray.runtime.LivenessException
 import org.pastalab.fray.runtime.MemoryOpType
 
-class TraceRecorder(private val report: Path, identity: ThreadIdentity, needs: Set<Need>) :
-    ScheduleObserver<ThreadContext>, TestStatusObserver, MemoryHook.Sink {
+class TraceRecorder(
+    private val report: Path,
+    identity: ThreadIdentity,
+    needs: Set<Need>,
+    /** A method's rating from the deprioritize skill's file, when one is loaded (§3.1). */
+    private val rating: ((String) -> Double)? = null,
+) : ScheduleObserver<ThreadContext>, TestStatusObserver, MemoryHook.Sink {
   val listeners = mutableListOf<Consumer<RunTrace>>()
   val threads = ThreadNamer(identity)
   val names = EventNamer(threads, Need.SITES in needs)
@@ -74,7 +79,7 @@ class TraceRecorder(private val report: Path, identity: ThreadIdentity, needs: S
         val pending = LinkedHashMap<ThreadId, Event>()
         for (t in enabledThreads) {
           val p = names.pendingOf(t)
-          val event = Event(step, p.id)
+          val event = event(p.id)
           pending[threads.threadId(t)] = event
           if (t === scheduled) chosenEvent = event
           if (recordDecisions) operations[event] = p.conflictOp
@@ -91,7 +96,7 @@ class TraceRecorder(private val report: Path, identity: ThreadIdentity, needs: S
       if (!p.executed) {
         p.executed = true
         if (recordEvents) {
-          val event = chosenEvent ?: Event(step, p.id)
+          val event = chosenEvent ?: event(p.id)
           operations[event] = p.conflictOp
           events.add(event)
         }
@@ -99,6 +104,8 @@ class TraceRecorder(private val report: Path, identity: ThreadIdentity, needs: S
     }
     lastThread = scheduled
   }
+
+  private fun event(id: EventId) = Event(step, id, rating?.invoke(id.site.method) ?: 1.0)
 
   override fun onContextSwitch(current: ThreadContext, next: ThreadContext) {}
 

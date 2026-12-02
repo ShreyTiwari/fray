@@ -91,7 +91,7 @@ fun buildInterpreter(
         c.name == "pos" -> PosInterpreter()
         c.name == "pct" || c.name?.matches(Regex("pct\\d+")) == true -> PctInterpreter()
         c.name == "surw" -> SurwInterpreter()
-        c.name == "keys" -> Keys(config.scheduler.shapeGroups)
+        c.name == "keys" -> Keys(config.scheduler.shapeGroups, config.scheduler.ratings.floor)
         else ->
             throw IllegalArgumentException(
                 "scheduler.interpreter: unknown or not yet built interpreter '${c.name}'"

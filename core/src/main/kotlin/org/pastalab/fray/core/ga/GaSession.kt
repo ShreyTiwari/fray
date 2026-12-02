@@ -2,7 +2,9 @@ package org.pastalab.fray.core.ga
 
 import java.nio.file.Path
 import org.pastalab.fray.core.ga.config.GaConfig
+import org.pastalab.fray.core.ga.config.RatingsUse
 import org.pastalab.fray.core.ga.engine.Engine
+import org.pastalab.fray.core.ga.engine.Ratings
 import org.pastalab.fray.core.ga.eval.Campaign
 import org.pastalab.fray.core.ga.eval.Diagnostics
 import org.pastalab.fray.core.ga.eval.Need
@@ -20,18 +22,28 @@ class GaSession(
 ) {
   val evaluators = buildEvaluators(config)
   private val interpreter = if (withEngine) buildInterpreter(config) else null
+
+  /** The deprioritize skill's file (§2.5), unless there is none or its `use` is `off`. */
+  val ratings: Ratings? =
+      config.scheduler.ratings
+          .takeIf { it.file != null && it.use != RatingsUse.OFF }
+          ?.let { Ratings.load(Path.of(it.file!!), it.floor) }
   val recorder =
       TraceRecorder(
           report,
           config.scheduler.identity.thread,
           evaluators.values.flatMap { it.needs }.toSet() +
-              (interpreter?.let { it.needs + Need.EVENTS } ?: emptySet()),
+              (interpreter?.let { it.needs + Need.EVENTS } ?: emptySet()) +
+              (if (ratings != null) setOf(Need.SITES, Need.DECISIONS) else emptySet()),
+          ratings?.let { r -> r::rating },
       )
   val campaign = Campaign(evaluators)
   private val diagnostics =
       Diagnostics(campaign, report, config.diagnostics.everyRuns) { engine?.diagnostics(this) }
   val engine: Engine? =
-      interpreter?.let { Engine(config, it, recorder, campaign, diagnostics, report, logger) }
+      interpreter?.let {
+        Engine(config, it, recorder, campaign, diagnostics, report, logger, ratings)
+      }
 
   init {
     recorder.listeners.add {

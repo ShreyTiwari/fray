@@ -1,8 +1,10 @@
 package org.pastalab.fray.core.ga
 
 import org.pastalab.fray.core.ThreadContext
+import org.pastalab.fray.core.ga.config.RatingsUse
 import org.pastalab.fray.core.ga.engine.Engine
 import org.pastalab.fray.core.ga.engine.Planned
+import org.pastalab.fray.core.ga.engine.Ratings
 import org.pastalab.fray.core.ga.genome.DrawKey
 import org.pastalab.fray.core.ga.genome.Genome
 import org.pastalab.fray.core.ga.genome.GenomeRandom
@@ -60,6 +62,8 @@ class RunDecoder internal constructor(val engine: Engine, val planned: Planned, 
   val consulted = ArrayList<List<DrawKey>>()
 
   private var ranLast: ThreadId? = null
+  private val use = engine.ratingUse(planned)
+  private val ratings = engine.ratings
   private var step = 0
 
   /** Draws consulted between decisions, which no decision is credited with. */
@@ -95,7 +99,9 @@ class RunDecoder internal constructor(val engine: Engine, val planned: Planned, 
     for (t in threads) {
       val id = names.threadId(t)
       contexts[id] = t
-      pending[id] = Event(step, engine.recorder.names.pendingOf(t).id)
+      val event = engine.recorder.names.pendingOf(t).id
+      val rating = if (use == RatingsUse.INTERPRETER) ratings!!.rating(event.site.method) else 1.0
+      pending[id] = Event(step, event, rating)
     }
     val view = DecisionView(step, pending, ranLast)
     view.contexts = contexts
@@ -111,7 +117,15 @@ class RunDecoder internal constructor(val engine: Engine, val planned: Planned, 
           engine.interpreterError(e, this)
           threads[0]
         }
-    if (engine.epsilon > 0 && log.none { reader.isPinned(it) }) {
+    val replaying = log.any { reader.isPinned(it) }
+    val last = ranLast?.let { contexts[it] }
+    if (use == RatingsUse.GATE && !replaying && last != null) {
+      // §2.5's gate: the thread that ran last keeps running with probability 1 − s.
+      val r = ratings!!
+      val s = r.switchWeight(r.rating(pending.getValue(ranLast!!).id.site.method))
+      if (Ratings.keeps(genome.draw(DrawKey.Named("gate", step)), s)) thread = last
+    }
+    if (engine.epsilon > 0 && !replaying) {
       val u = genome.draw(DrawKey.Named("eps", step))
       if (u < engine.epsilon) {
         thread = threads[minOf((u / engine.epsilon * threads.size).toInt(), threads.size - 1)]
