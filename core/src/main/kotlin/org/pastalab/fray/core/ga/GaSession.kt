@@ -10,6 +10,7 @@ import org.pastalab.fray.core.ga.eval.Diagnostics
 import org.pastalab.fray.core.ga.eval.Need
 import org.pastalab.fray.core.ga.eval.buildEvaluators
 import org.pastalab.fray.core.ga.interp.buildInterpreter
+import org.pastalab.fray.core.ga.island.Sync
 import org.pastalab.fray.core.ga.trace.TraceRecorder
 import org.pastalab.fray.core.logger.FrayLogger
 
@@ -19,6 +20,8 @@ class GaSession(
     report: Path,
     withEngine: Boolean = false,
     logger: FrayLogger? = null,
+    /** This island's link to the others, when the campaign has several (§1.6). */
+    sync: Sync? = null,
 ) {
   val evaluators = buildEvaluators(config)
   private val interpreter = if (withEngine) buildInterpreter(config) else null
@@ -42,7 +45,7 @@ class GaSession(
       Diagnostics(campaign, report, config.diagnostics.everyRuns) { engine?.diagnostics(this) }
   val engine: Engine? =
       interpreter?.let {
-        Engine(config, it, recorder, campaign, diagnostics, report, logger, ratings)
+        Engine(config, it, recorder, campaign, diagnostics, report, logger, ratings, sync)
       }
 
   init {

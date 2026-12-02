@@ -11,6 +11,11 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.pastalab.fray.core.ga.genome.Draws
 
 object GaConfigLoader {
   private val BASELINE = Regex("random|pos|surw|pct\\d*")
@@ -20,16 +25,84 @@ object GaConfigLoader {
   private val ENGINE_OWNED =
       listOf("--scheduler", "-i", "--iter", "-o", "--output", "-t", "--timeout", "-m", "--memory")
 
-  fun load(path: Path): GaConfig {
-    val element = Json.parseToJsonElement(path.readText())
+  fun load(path: Path): GaConfig = finish(decode(Json.parseToJsonElement(path.readText()), path))
+
+  /** Island [island]'s config (§1.6). */
+  fun load(path: Path, island: Int): GaConfig = islands(path)[island]
+
+  /**
+   * Every island's config, in the order of `scheduler.islands` expanded by count: the campaign's,
+   * with the island's `interpreter` in place of the campaign's, its `operators` and `ratings`
+   * merged into the campaign's, only its `objectives` as objectives, and its own seed.
+   */
+  fun islands(path: Path): List<GaConfig> {
+    val element = Json.parseToJsonElement(path.readText()).jsonObject
+    val campaign = finish(decode(element, path))
+    val raw =
+        (element["scheduler"] as? JsonObject)?.get("islands") as? JsonArray
+            ?: JsonArray(
+                listOf(JsonObject(mapOf("count" to JsonPrimitive(campaign.task.resources.cores))))
+            )
+    val overrides =
+        raw.flatMap { o -> List(o.jsonObject.getValue("count").jsonPrimitive.int) { o.jsonObject } }
+    return overrides.mapIndexed { i, o ->
+      val c = decode(merged(element, o), path)
+      val objectives = (o["objectives"] as? JsonArray)?.map { it.jsonPrimitive.content }?.toSet()
+      finish(
+          c.copy(
+              evaluators =
+                  objectives?.let { names ->
+                    c.evaluators.map {
+                      it.copy(role = if (it.name in names) Role.OBJECTIVE else Role.MEASURE)
+                    }
+                  } ?: c.evaluators,
+              // Each island its own seed; a single island keeps the campaign's.
+              scheduler =
+                  if (overrides.size == 1) c.scheduler
+                  else c.scheduler.copy(seed = Draws.mix(c.scheduler.seed, i.toLong())),
+          )
+      )
+    }
+  }
+
+  private fun decode(element: JsonElement, path: Path): GaConfig {
     checkKeys(element, GaConfig.serializer().descriptor, "")
-    val config =
-        try {
-          Json.decodeFromJsonElement(GaConfig.serializer(), element)
-        } catch (e: SerializationException) {
-          throw IllegalArgumentException("$path: ${e.message}", e)
-        }
-    return validate(withDerivedDefaults(config))
+    return try {
+      Json.decodeFromJsonElement(GaConfig.serializer(), element)
+    } catch (e: SerializationException) {
+      throw IllegalArgumentException("$path: ${e.message}", e)
+    }
+  }
+
+  private fun finish(c: GaConfig) = validate(withDerivedDefaults(c))
+
+  /** The campaign's JSON with island override [o] applied to its scheduler section. */
+  private fun merged(element: JsonObject, o: JsonObject): JsonObject {
+    val s = (element["scheduler"] as? JsonObject ?: JsonObject(emptyMap())).toMutableMap()
+    o["interpreter"]?.let { s["interpreter"] = it }
+    o["ratings"]?.let { s["ratings"] = merge(s["ratings"], it) }
+    o["operators"]?.let { island ->
+      // An operator's `reset: 0.25` means `{share: 0.25}`, so that it merges with an object.
+      fun share(name: String, e: JsonElement?) =
+          if (name in OPERATORS && e is JsonPrimitive) JsonObject(mapOf("share" to e)) else e
+      val campaign = s["operators"] as? JsonObject ?: JsonObject(emptyMap())
+      s["operators"] =
+          JsonObject(
+              campaign +
+                  island.jsonObject.mapValues { (k, v) ->
+                    merge(share(k, campaign[k]), share(k, v)!!)
+                  }
+          )
+    }
+    return JsonObject(element + ("scheduler" to JsonObject(s)))
+  }
+
+  private val OPERATORS = setOf("reseed", "reset", "crossover", "swap", "immigrant", "eda")
+
+  /** [b] merged into [a] key by key; where either is not an object, [b]. */
+  private fun merge(a: JsonElement?, b: JsonElement): JsonElement {
+    if (a !is JsonObject || b !is JsonObject) return b
+    return JsonObject(a + b.mapValues { (k, v) -> merge(a[k], v) })
   }
 
   @OptIn(ExperimentalSerializationApi::class)
@@ -64,7 +137,7 @@ object GaConfigLoader {
                     if (s.seeding.imports.isEmpty()) SeedingConfig(c.task.inputs.recordings)
                     else s.seeding,
                 ratings = s.ratings.copy(file = s.ratings.file ?: c.task.inputs.ratings),
-                islands = s.islands.ifEmpty { listOf(IslandConfig(c.task.resources.cores)) },
+                islands = s.islands ?: listOf(IslandConfig(c.task.resources.cores)),
             )
     )
   }
@@ -83,13 +156,13 @@ object GaConfigLoader {
       "scheduler.niches.max (${s.niches.max}) must be at least 1; by default it is a quarter of " +
           "scheduler.population.size"
     }
-    val froms = listOf(s.operators) + s.islands.mapNotNull { it.operators }
+    val froms = listOf(s.operators) + s.islands!!.mapNotNull { it.operators }
     for (b in froms.flatMap { it.immigrant.from }) {
       require(BASELINE.matches(b)) {
         "scheduler.operators.immigrant.from: unknown baseline '$b' (random, pos, surw, pct, pct<depth>)"
       }
     }
-    val ratings = listOf(s.ratings) + s.islands.mapNotNull { it.ratings }
+    val ratings = listOf(s.ratings) + s.islands!!.mapNotNull { it.ratings }
     for (r in ratings) {
       require(r.floor > 0 && r.floor <= 1) {
         "scheduler.ratings.floor (${r.floor}) must be in (0, 1], so that no switch is impossible"
@@ -138,7 +211,17 @@ object GaConfigLoader {
         }
       }
     }
-    val islands = s.islands.sumOf { it.count }
+    require(s.islands!!.isNotEmpty()) { "scheduler.islands lists no island" }
+    require(s.migrateEveryRuns >= 1) {
+      "scheduler.migrate_every_runs (${s.migrateEveryRuns}) must be at least 1"
+    }
+    for (island in s.islands!!) {
+      require(island.count >= 1) { "scheduler.islands: count (${island.count}) must be at least 1" }
+      for (o in island.objectives ?: emptyList()) {
+        require(o in evaluators) { "scheduler.islands: objective '$o' names no evaluator" }
+      }
+    }
+    val islands = s.islands!!.sumOf { it.count }
     require(islands <= c.task.resources.cores) {
       "scheduler.islands: $islands islands exceed task.resources.cores (${c.task.resources.cores})"
     }

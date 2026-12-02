@@ -137,7 +137,8 @@ data class SchedulerConfig(
     val ratings: RatingsConfig = RatingsConfig(),
     val focus: FocusConfig = FocusConfig(),
     val identity: IdentityConfig = IdentityConfig(),
-    val islands: List<IslandConfig> = emptyList(),
+    /** One island per core when left out (§5). */
+    val islands: List<IslandConfig>? = null,
     @SerialName("migrate_every_runs") val migrateEveryRuns: Int = 200,
     val epsilon: Double = 0.001,
     val replay: String? = null,

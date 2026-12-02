@@ -13,6 +13,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -40,6 +41,8 @@ import org.pastalab.fray.core.ga.interp.PctInterpreter
 import org.pastalab.fray.core.ga.interp.buildInterpreter
 import org.pastalab.fray.core.ga.interp.effectiveParams
 import org.pastalab.fray.core.ga.interp.glob
+import org.pastalab.fray.core.ga.island.Migrant
+import org.pastalab.fray.core.ga.island.Sync
 import org.pastalab.fray.core.ga.trace.EventId
 import org.pastalab.fray.core.ga.trace.EventNamer
 import org.pastalab.fray.core.ga.trace.Op
@@ -77,6 +80,8 @@ class Engine(
     report: Path?,
     private val logger: FrayLogger?,
     val ratings: Ratings? = null,
+    /** This island's link to the others (§1.6), when the campaign has several. */
+    val sync: Sync? = null,
 ) {
   private val s = config.scheduler
 
@@ -181,6 +186,12 @@ class Engine(
   private var generation = 0
   private val start = System.nanoTime()
   private val quantiles = HashMap<String, DoubleArray>()
+
+  /** Children added since the last sync. */
+  private val sinceSync = ArrayList<Individual>()
+
+  /** Runs that entered front 1 or added a feature to the campaign: the island's credit. */
+  private var credited = 0L
   private val seenNiches = HashSet<Int>()
   private var newNiches = 0
 
@@ -291,13 +302,19 @@ class Engine(
     return Planned(genome, adapter, c, specsOf(adapter), operator, emptyList())
   }
 
-  private fun eligible(op: Operator): (Individual) -> Boolean =
-      when (op.name) {
-        "reseed" -> { x -> !x.pinned }
-        "reset" -> { x -> x.run.consulted.any { it.isNotEmpty() } }
-        "swap" -> { x -> x.run.races.isNotEmpty() }
-        else -> { _ -> true }
-      }
+  /** Whether [x] is in a niche this island owns: parents come only from those (§1.6). */
+  private fun owned(x: Individual) = sync?.owns(x.nicheHash) ?: true
+
+  private fun eligible(op: Operator): (Individual) -> Boolean {
+    val can: (Individual) -> Boolean =
+        when (op.name) {
+          "reseed" -> { x -> !x.pinned }
+          "reset" -> { x -> x.run.consulted.any { it.isNotEmpty() } }
+          "swap" -> { x -> x.run.races.isNotEmpty() }
+          else -> { _ -> true }
+        }
+    return { x -> owned(x) && can(x) }
+  }
 
   /** The probability of choosing each operator that can act now. */
   fun operatorProbabilities(): Map<String, Double> = credit.probabilities(enabledOperators())
@@ -309,7 +326,7 @@ class Engine(
             op.needs.all { need ->
               when (need) {
                 OperatorInput.BASELINES -> immigrant.from.isNotEmpty()
-                OperatorInput.TWO_DISTINCT_PARENTS -> population.members.size >= 2
+                OperatorInput.TWO_DISTINCT_PARENTS -> population.members.count(::owned) >= 2
                 else -> population.members.any(eligible(op))
               }
             }
@@ -337,7 +354,7 @@ class Engine(
         else
             listOf(
                 a,
-                population.tournament(rng) { it !== a && it.genome != a.genome }
+                population.tournament(rng) { owned(it) && it !== a && it.genome != a.genome }
                     ?: return random(index),
             )
     return main(op.apply(parents, rng), op.name, parents)
@@ -431,7 +448,96 @@ class Engine(
       score(plan, trace, wallNanos, decoder)
     } finally {
       if (++finished % generationSize == 0L) endGeneration()
+      if (sync != null && finished % s.migrateEveryRuns == 0L) synchronize(sync)
     }
+  }
+
+  /**
+   * §1.6: counts become campaign-wide; children added since the last sync that landed in a niche
+   * another island of the group owns move to it, with their runs; those sent here join.
+   */
+  private fun synchronize(sync: Sync) {
+    // Migrants first: their senders published counts before sending them, so the counts read
+    // next include their runs.
+    val arrived = sync.take()
+    sync.shareCounts(campaign)
+    sync.refresh()
+    val members = population.members.toHashSet()
+    val leaving = ArrayList<Individual>()
+    try {
+      for (x in sinceSync) {
+        if (x !in members || sync.owns(x.nicheHash)) continue
+        sync.send(Migrant(x.genome, x.run, campaign.extractsOf(x.runId)), sync.ownerOf(x.nicheHash))
+        leaving.add(x)
+      }
+    } finally {
+      // What was sent leaves, even if a later send failed; nothing is sent twice.
+      if (leaving.isNotEmpty()) population.removeAll(leaving)
+      leaving.forEach { campaign.forget(it.runId) }
+      sinceSync.clear()
+    }
+    arrived.forEach(::adopt)
+  }
+
+  /** A migrant joins under this island's objectives, scored against its campaign. */
+  private fun adopt(m: Migrant) {
+    val id = campaign.adopt(m.extracts)
+    val child =
+        Individual(id, m.genome, objectivesOf(campaign.rescore(listOf(id)).getValue(id)), m.record)
+    val descriptor = descriptor(child)
+    child.nicheHash = Sync.ownership(descriptor, s.niches.by!!)
+    population.add(child, descriptor).forEach { campaign.forget(it.runId) }
+    if (seenNiches.add(child.niche)) newNiches++
+    if (child !in population.members) campaign.forget(id)
+    // One whose niche this island no longer owns (its owner finished) moves on at the next sync.
+    else if (!owned(child)) sinceSync.add(child)
+  }
+
+  /** At the end of the campaign: the last counts, and this island's state for the launcher. */
+  fun closeIsland() {
+    val sync = sync ?: return
+    // A failure here must not stop the state from being written: without it the island counts as
+    // dead.
+    val best =
+        try {
+          sync.shareCounts(campaign)
+          population.best(1).firstOrNull()?.also {
+            sync.writeOwn(
+                "sample.json",
+                HallOfFame.JSON.encodeToString(
+                    HallEntry.serializer(),
+                    HallEntry("", it.runId, 0.0, s.interpreter, it.genome),
+                ),
+            )
+          }
+        } catch (e: Exception) {
+          engineError(e)
+          null
+        }
+    val state = buildJsonObject {
+      put("index", sync.index)
+      putJsonArray("group") { sync.group.forEach { add(JsonPrimitive(it)) } }
+      put("runs", finished)
+      put("wall_s", (System.nanoTime() - start) / 1e9)
+      put("credited", credited)
+      put("sent", sync.sent)
+      putJsonObject("sent_to") { sync.sentTo.forEach { (to, n) -> put(to.toString(), n) } }
+      put("taken", sync.taken)
+      putJsonArray("hb_class") {
+        config.evaluators.filter { it.kind == "hb_class" }.forEach { add(JsonPrimitive(it.name)) }
+      }
+      best?.let { put("sample_result", it.run.result) }
+      putJsonArray("hall_of_fame") {
+        for (e in hallOfFame.entries.values) {
+          addJsonObject {
+            put("signature", e.signature)
+            put("run", e.run)
+            put("wall_s", e.wallS)
+          }
+        }
+      }
+    }
+    sync.writeOwn("state.json", state.toString())
   }
 
   private fun score(plan: Planned, trace: RunTrace, wallNanos: Long, decoder: RunDecoder?) {
@@ -479,13 +585,17 @@ class Engine(
               record(trace, feedback, genome, main, plan.ratingUse == RatingsUse.INTERPRETER),
           )
       plan.operator?.let { recordLocality(it, child, plan.parents) }
-      val removed = population.add(child, descriptor(child))
+      val descriptor = descriptor(child)
+      child.nicheHash = Sync.ownership(descriptor, s.niches.by!!)
+      val removed = population.add(child, descriptor)
+      sinceSync.add(child)
       if (seenNiches.add(child.niche)) newNiches++
       removed.forEach { campaign.forget(it.runId) }
       entered = child in population.members && child.rank == 0
     } else {
       campaign.forget(feedback.runId)
     }
+    if (entered || added) credited++
     plan.operator?.let { op ->
       val reward = (if (entered || added) 1.0 else 0.0) / maxOf(wallNanos / 1e9, MIN_SECONDS)
       credit.reward(op, reward, enabledOperators())
@@ -703,6 +813,15 @@ class Engine(
       put("engine_errors", engineErrors)
       put("determinism", determinism)
       importFound?.let { put("import_found", it) }
+    }
+    sync?.let { sync ->
+      o.putJsonObject("island") {
+        put("index", sync.index)
+        putJsonArray("group") { sync.group.forEach { add(JsonPrimitive(it)) } }
+        put("credited", credited)
+        put("sent", sync.sent)
+        put("taken", sync.taken)
+      }
     }
     ratings?.let { r ->
       o.putJsonObject("ratings") {

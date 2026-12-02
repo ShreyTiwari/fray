@@ -1,6 +1,7 @@
 package org.pastalab.fray.core.ga.engine
 
 import java.util.Random
+import kotlinx.serialization.Serializable
 import org.pastalab.fray.core.ga.DecisionLog
 import org.pastalab.fray.core.ga.eval.Attribution
 import org.pastalab.fray.core.ga.genome.DrawKey
@@ -9,6 +10,7 @@ import org.pastalab.fray.core.ga.trace.Outcome
 import org.pastalab.fray.core.ga.trace.ThreadId
 
 /** Two events pending at one decision that race, with the draw keys consulted for them there. */
+@Serializable
 data class Race(
     val step: Int,
     val a: DrawKey.Event,
@@ -21,6 +23,7 @@ data class Race(
 )
 
 /** What operators need from an individual's run. */
+@Serializable
 class RunRecord(
     /** The draw keys consulted at each decision. */
     val consulted: List<List<DrawKey>> = emptyList(),
@@ -44,6 +47,9 @@ class Individual(
     val run: RunRecord = RunRecord(),
 ) {
   var niche = 0
+
+  /** The hash that decides which island owns the niche, the same on every island (§1.6). */
+  var nicheHash = 0
   var rank = 0
   var crowding = 0.0
   val pinned: Boolean
@@ -93,8 +99,10 @@ class Population(val capacity: Int, val nicheCap: Int) {
     return removed
   }
 
-  fun remove(individual: Individual) {
-    list.remove(individual)
+  fun remove(individual: Individual) = removeAll(listOf(individual))
+
+  fun removeAll(individuals: Collection<Individual>) {
+    list.removeAll(individuals.toSet())
     rank()
   }
 
