@@ -28,6 +28,8 @@ class RunRecord(
     val races: List<Race> = emptyList(),
     /** New features the run added, with the decision that fixed each, when one did. */
     val attributions: List<Attribution> = emptyList(),
+    /** Directed parts the run missed, with the decision that settled each against it. */
+    val missed: List<Attribution> = emptyList(),
     val outcome: Outcome = Outcome.Pass,
     val values: Map<String, Double> = emptyMap(),
     /** The run's result as text, so that no program object (or its class loader) is kept. */

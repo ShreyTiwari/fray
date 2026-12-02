@@ -85,11 +85,28 @@ data class RunTrace(
     val schedule: List<EventId> = emptyList(),
     /** For each decision, the index in [schedule] of its scheduling call. */
     val decisionCalls: List<Int> = emptyList(),
+    /** For a failed run, the thread that failed, as its events name it, when it can be told. */
+    val failing: ThreadId? = null,
 ) {
   fun conflicts(a: Event, b: Event): Boolean {
     val x = operations[a] as? RacingOperation ?: return false
     val y = operations[b] ?: return false
     return x.isRacing(y)
+  }
+
+  /** Each event paired with the last earlier event of another thread that conflicts with it. */
+  fun conflictingPairs(): List<Pair<Event, Event>> {
+    val earlier = HashMap<Pair<Class<*>, Int>, MutableList<Event>>()
+    val pairs = ArrayList<Pair<Event, Event>>()
+    for (b in events) {
+      val op = operations[b] as? RacingOperation ?: continue
+      val group = earlier.getOrPut(op.javaClass to op.resource) { ArrayList() }
+      group
+          .lastOrNull { it.id.thread != b.id.thread && conflicts(it, b) }
+          ?.let { pairs.add(it to b) }
+      group.add(b)
+    }
+    return pairs
   }
 
   fun decidedAt(a: Event, b: Event): Int? {

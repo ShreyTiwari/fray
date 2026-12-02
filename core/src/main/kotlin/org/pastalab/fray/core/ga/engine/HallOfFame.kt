@@ -7,6 +7,7 @@ import kotlin.io.path.writeText
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import org.pastalab.fray.core.ga.config.ConstraintConfig
 import org.pastalab.fray.core.ga.config.InterpreterConfig
 import org.pastalab.fray.core.ga.genome.Genome
 
@@ -20,6 +21,8 @@ data class HallEntry(
     val genome: Genome,
     /** Fray's recording of the run, when Fray saved one (in explore mode, only the first bug's). */
     val recording: String? = null,
+    /** D14's ordering constraints from the failing run, for a `constraints` evaluator. */
+    val constraints: Map<String, ConstraintConfig> = emptyMap(),
 )
 
 /** Every distinct bug found, one entry per signature, written to `<dir>/<n>.json`. */

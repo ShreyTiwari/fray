@@ -6,11 +6,14 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import org.pastalab.fray.core.ga.eval.Attribution
 import org.pastalab.fray.core.ga.genome.DrawKey
 import org.pastalab.fray.core.ga.genome.DrawSource
 import org.pastalab.fray.core.ga.genome.Genome
 import org.pastalab.fray.core.ga.genome.Scope
+import org.pastalab.fray.core.ga.interp.Keys
 import org.pastalab.fray.core.ga.interp.ParamSpec
+import org.pastalab.fray.core.ga.trace.Event
 import org.pastalab.fray.core.ga.trace.EventId
 import org.pastalab.fray.core.ga.trace.Op
 import org.pastalab.fray.core.ga.trace.Resource
@@ -168,5 +171,57 @@ class OperatorsTest {
             )
     assertEquals(a.draw(gate0), child.draw(gate0))
     assertEquals(b.draw(gate1), child.draw(gate1))
+  }
+
+  /** One `Position` draw per decision, as the adapters consult them. */
+  private val decisions = (0 until 30).map { listOf<DrawKey>(DrawKey.Position(it)) }
+
+  private fun missedAt(step: Int) =
+      Attribution("lost_update", 1L, Event(step, event("r.0", "X")), step)
+
+  @Test
+  fun resetAimsAtAnUnsatisfiedConstraint() {
+    val parent = Genome(sources = listOf(DrawSource(Scope.All, 4)))
+    val record = RunRecord(consulted = decisions, missed = listOf(missedAt(7)))
+    repeat(10) { seed ->
+      val child =
+          Reset(1, emptyList()) { 0 }
+              .apply(listOf(individual(parent, record)), Random(seed.toLong()))
+      assertEquals(setOf<DrawKey>(DrawKey.Position(7)), child.draws.keys)
+    }
+  }
+
+  @Test
+  fun resetAimsNearTheFrontier() {
+    val parent = Genome(sources = listOf(DrawSource(Scope.All, 4)))
+    val record = RunRecord(consulted = decisions, values = mapOf("w.frontier_step" to 20.0))
+    val near = (20 until 23).map { DrawKey.Position(it) }.toSet()
+    repeat(10) { seed ->
+      val child =
+          Reset(2, emptyList(), frontierWindow = 3) { 0 }
+              .apply(listOf(individual(parent, record)), Random(seed.toLong()))
+      assertEquals(2, child.draws.size)
+      assertTrue(near.containsAll(child.draws.keys), child.draws.keys.toString())
+    }
+  }
+
+  @Test
+  fun swapAimsAtAnUnsatisfiedConstraint() {
+    val keys = (0 until 4).map { DrawKey.Event(event("r.${it % 2}", "X", it / 2)) }
+    val t0 = ThreadId("r.0", "r.0")
+    val t1 = ThreadId("r.1", "r.1")
+    val early = Race(3, keys[0], t0, keys[1], t1)
+    val late = Race(7, keys[2], t0, keys[3], t1)
+    val consulted =
+        (0 until 10).map { d ->
+          if (d == 3) keys.take(2) else if (d == 7) keys.drop(2) else emptyList()
+        }
+    val record =
+        RunRecord(consulted = consulted, races = listOf(early, late), missed = listOf(missedAt(7)))
+    val parent = Genome(sources = listOf(DrawSource(Scope.All, 4)))
+    repeat(10) { seed ->
+      val child = Swap(Keys()).apply(listOf(individual(parent, record)), Random(seed.toLong()))
+      assertEquals(keys.drop(2).toSet<DrawKey>(), child.draws.keys)
+    }
   }
 }

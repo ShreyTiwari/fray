@@ -7,8 +7,12 @@ import org.pastalab.fray.core.ga.trace.fnv1a
  * What the campaign knows about each evaluator: feature counts, recent runs, and the extracts of
  * runs it was asked to keep.
  */
-class Campaign(val evaluators: Map<String, Evaluator>, private val window: Int = 200) {
-  private class Stats(private val window: Int) : CampaignView {
+class Campaign(
+    val evaluators: Map<String, Evaluator>,
+    /** Each evaluator's window W (§4.3), 200 runs unless given. */
+    windows: Map<String, Int> = emptyMap(),
+) {
+  private class Stats(val window: Int) : CampaignView {
     val counts = HashMap<Long, Int>()
     override var runs = 0
     var q1 = 0
@@ -52,7 +56,7 @@ class Campaign(val evaluators: Map<String, Evaluator>, private val window: Int =
     }
   }
 
-  private val stats = evaluators.mapValues { Stats(window) }
+  private val stats = evaluators.mapValues { (name, _) -> Stats(windows[name] ?: 200) }
   var runs = 0L
     private set
 
@@ -61,6 +65,7 @@ class Campaign(val evaluators: Map<String, Evaluator>, private val window: Int =
     val scores = LinkedHashMap<String, Double>()
     val values = LinkedHashMap<String, Double>()
     val attributions = ArrayList<Attribution>()
+    val missed = ArrayList<Attribution>()
     for ((name, evaluator) in evaluators) {
       val x = evaluator.extract(trace)
       val s = stats.getValue(name)
@@ -70,11 +75,16 @@ class Campaign(val evaluators: Map<String, Evaluator>, private val window: Int =
             .firstOrNull { it.step == step }
             ?.let { attributions.add(Attribution(name, feature, it, x.decidedAt[feature])) }
       }
+      for ((feature, step) in x.decidedAt) {
+        if (feature in x.features) continue
+        val d = trace.decisions.getOrNull(step) ?: continue
+        d.pending[d.chosen]?.let { missed.add(Attribution(name, feature, it, step)) }
+      }
       if (keep) s.extracts[runId] = x
       evaluator.score(x, s).forEach { (k, v) -> scores["$name.$k"] = v }
       x.values.forEach { (k, v) -> values["$name.$k"] = v }
     }
-    return RunFeedback(runId, seed, trace.outcome, scores, values, attributions)
+    return RunFeedback(runId, seed, trace.outcome, scores, values, attributions, missed)
   }
 
   fun forget(runId: Long) = stats.values.forEach { it.extracts.remove(runId) }
@@ -130,7 +140,7 @@ class Campaign(val evaluators: Map<String, Evaluator>, private val window: Int =
   /** Each value's mean over the recent runs. */
   fun meanValues(evaluator: String): Map<String, Double> {
     val s = stats.getValue(evaluator)
-    return s.recentValues.flatMap { it.keys }.toSet().associateWith { s.mean(it, window) }
+    return s.recentValues.flatMap { it.keys }.toSet().associateWith { s.mean(it, s.window) }
   }
 
   /** Two min-hashes of a kept run's features, combined: similar sets give equal values. */

@@ -95,6 +95,22 @@ object GaConfigLoader {
         "scheduler.ratings.floor (${r.floor}) must be in (0, 1], so that no switch is impossible"
       }
     }
+    for (e in c.evaluators) {
+      require(e.window >= 1) { "evaluators.${e.name}.window (${e.window}) must be at least 1" }
+      require(e.weightFloor > 0) {
+        "evaluators.${e.name}.weight_floor (${e.weightFloor}) must be positive"
+      }
+    }
+    val fc = s.failureConstraints
+    require(fc.lastEvents >= 1) {
+      "scheduler.failure_constraints.last_events (${fc.lastEvents}) must be at least 1"
+    }
+    require(fc.max >= 1) { "scheduler.failure_constraints.max (${fc.max}) must be at least 1" }
+    for (o in froms) {
+      require(o.reset.frontierWindow >= 0) {
+        "scheduler.operators.reset.frontier_window (${o.reset.frontierWindow}) must not be negative"
+      }
+    }
     for (e in c.evaluators.filter { it.use == "coverage" }) {
       require(EVALUATOR_BUCKETING.matches(e.bucket)) {
         "evaluators.${e.name}.bucket: unknown bucketing '${e.bucket}' (exact, log2, width(w) with w a positive whole number)"

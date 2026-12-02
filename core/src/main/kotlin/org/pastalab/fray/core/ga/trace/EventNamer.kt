@@ -165,6 +165,10 @@ class EventNamer(private val threads: ThreadNamer, private val sites: Boolean = 
         )
     val LIBRARIES = listOf("java.", "jdk.", "sun.", "com.sun.", "kotlin.")
 
+    /** Whether [method] is the program's: neither in a library nor reached through Fray alone. */
+    fun inProgram(method: String): Boolean =
+        method != NO_METHOD && LIBRARIES.none { method.startsWith(it) }
+
     /** Every Fray operation and its event. A row without an [Op] continues the previous event. */
     internal val OPERATIONS: Map<Class<out Operation>, Row> =
         mapOf(

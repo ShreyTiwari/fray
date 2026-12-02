@@ -53,6 +53,11 @@ data class RunFeedback(
     val scores: Map<String, Double>,
     val values: Map<String, Double>,
     val newFeatures: List<Attribution>,
+    /**
+     * Directed parts the run missed, each with the decision that settled it against the run: an
+     * evaluator's `decidedAt` for a feature the run does not have.
+     */
+    val missed: List<Attribution> = emptyList(),
 )
 
 data class Attribution(
@@ -65,12 +70,24 @@ data class Attribution(
 /** The config's evaluators by name: stock ones from `use`, others from `class` on `plugins`. */
 fun buildEvaluators(config: GaConfig): Map<String, Evaluator> {
   val plugins by lazy { pluginLoader(config) }
+  val changed by lazy {
+    (config.change.diff ?: config.task.inputs.diff)?.let {
+      ChangedCode.load(Path.of(it), config.task.program.classpath).also { changed ->
+        require(changed.methods.isNotEmpty()) {
+          "$it changes no method of a class on task.program.classpath, so scope changed is empty"
+        }
+      }
+    }
+  }
   return config.evaluators.associate { e ->
     e.name to
         when {
           e.className != null ->
               plugins.loadClass(e.className).getDeclaredConstructor().newInstance() as Evaluator
-          e.use == "coverage" -> Coverage(e)
+          e.use == "coverage" -> Coverage(e, if (e.scope.changed) changed else null)
+          e.use == "constraints" -> Constraints(e)
+          e.use == "waypoints" -> Waypoints(e)
+          e.use == "state_target" -> StateTarget(e)
           else -> throw IllegalArgumentException("evaluators.${e.name}: unknown use '${e.use}'")
         }
   }

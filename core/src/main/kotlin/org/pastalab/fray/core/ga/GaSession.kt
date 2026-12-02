@@ -37,7 +37,7 @@ class GaSession(
               (if (ratings != null) setOf(Need.SITES, Need.DECISIONS) else emptySet()),
           ratings?.let { r -> r::rating },
       )
-  val campaign = Campaign(evaluators)
+  val campaign = Campaign(evaluators, config.evaluators.associate { it.name to it.window })
   private val diagnostics =
       Diagnostics(campaign, report, config.diagnostics.everyRuns) { engine?.diagnostics(this) }
   val engine: Engine? =

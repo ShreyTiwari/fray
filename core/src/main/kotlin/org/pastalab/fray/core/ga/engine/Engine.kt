@@ -26,6 +26,7 @@ import org.pastalab.fray.core.ga.config.RatingsUse
 import org.pastalab.fray.core.ga.config.Role
 import org.pastalab.fray.core.ga.eval.Attribution
 import org.pastalab.fray.core.ga.eval.Campaign
+import org.pastalab.fray.core.ga.eval.Constraints
 import org.pastalab.fray.core.ga.eval.Diagnostics
 import org.pastalab.fray.core.ga.eval.RunFeedback
 import org.pastalab.fray.core.ga.genome.DrawKey
@@ -146,7 +147,12 @@ class Engine(
   private val operators: List<Operator> =
       (listOf(
               Reseed(s.operators.reseed.perturb) { params },
-              Reset(s.operators.reset.count, s.focus.sites.map(::glob), runsWith),
+              Reset(
+                  s.operators.reset.count,
+                  s.focus.sites.map(::glob),
+                  s.operators.reset.frontierWindow,
+                  runsWith,
+              ),
               Crossover { params },
               immigrant,
               Eda(s.operators.eda.topFraction) { params },
@@ -443,20 +449,24 @@ class Engine(
     val imported =
         if (plan.interpreter === interpreter) null
         else interpreter.importRun(trace)?.withRuntimeOf(plan.genome)
-    signature(trace.outcome)?.let { signature ->
-      // An imported run replays under the main interpreter; a baseline such as SURW keeps state
-      // across runs that its genome does not hold.
-      hallOfFame.record(
-          HallEntry(
-              signature,
-              feedback.runId,
-              (System.nanoTime() - start) / 1e9,
-              if (imported != null) s.interpreter else withState(plan),
-              imported ?: plan.genome,
-              recorder.lastRecording?.toString(),
+    signature(trace.outcome)
+        ?.takeIf { it !in hallOfFame.entries }
+        ?.let { signature ->
+          val fc = s.failureConstraints
+          // An imported run replays under the main interpreter; a baseline such as SURW keeps state
+          // across runs that its genome does not hold.
+          hallOfFame.record(
+              HallEntry(
+                  signature,
+                  feedback.runId,
+                  (System.nanoTime() - start) / 1e9,
+                  if (imported != null) s.interpreter else withState(plan),
+                  imported ?: plan.genome,
+                  recorder.lastRecording?.toString(),
+                  Constraints.fromFailure(trace, fc.lastEvents, fc.max),
+              )
           )
-      )
-    }
+        }
     val genome = if (plan.interpreter === interpreter) plan.genome else imported
     var entered = false
     if (genome != null) {
@@ -541,7 +551,7 @@ class Engine(
           races(
               trace,
               consulted,
-              feedback.newFeatures.mapNotNullTo(HashSet()) { it.decidedAt },
+              (feedback.newFeatures + feedback.missed).mapNotNullTo(HashSet()) { it.decidedAt },
               rated,
           )
         } else {
@@ -552,6 +562,7 @@ class Engine(
         decisions,
         races,
         feedback.newFeatures,
+        feedback.missed,
         trace.outcome,
         feedback.values,
         trace.result?.toString(),
@@ -580,8 +591,9 @@ class Engine(
       }
 
   /**
-   * Pairs of pending events that race: all of those at decisions that fixed a new feature, where
-   * `swap` aims, and at most `swap.races_kept` others, sampled uniformly.
+   * Pairs of pending events that race: all of those at decisions that fixed a new feature or
+   * settled a missed part, where `swap` aims, and at most `swap.races_kept` others, sampled
+   * uniformly.
    */
   private fun races(
       trace: RunTrace,

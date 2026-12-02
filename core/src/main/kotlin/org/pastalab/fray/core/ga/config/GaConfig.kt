@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonTransformingSerializer
 import kotlinx.serialization.json.buildJsonObject
+import org.pastalab.fray.core.ga.trace.Op
 
 @Serializable
 data class GaConfig(
@@ -68,6 +69,30 @@ data class EvaluatorConfig(
     @SerialName("writes_to_reads") val writesToReads: Boolean = false,
     val occurrence: Boolean = false,
     val bucket: String = "exact",
+    /** Runs over which status and value means are taken (§4.3's W). */
+    val window: Int = 200,
+    /** `constraints`: ordering constraints by name. */
+    val constraints: Map<String, ConstraintConfig> = emptyMap(),
+    /** `constraints`: the least weight a constraint keeps, however often runs satisfy it. */
+    @SerialName("weight_floor") val weightFloor: Double = 0.01,
+    /** `waypoints`: the waypoint names to reach, in order. */
+    val waypoints: List<String> = emptyList(),
+    /** `state_target`: the value to reach for observations under `key`, and the distance scale. */
+    val target: Double? = null,
+    val scale: Double? = null,
+)
+
+/** The [before] event runs before the [after] event. */
+@Serializable data class ConstraintConfig(val before: EventPattern, val after: EventPattern)
+
+/** An event by identity (§4.2): what is left out matches anything. */
+@Serializable
+data class EventPattern(
+    val thread: String? = null,
+    val site: String? = null,
+    val op: Op? = null,
+    val resource: String? = null,
+    val k: Int? = null,
 )
 
 @Serializable
@@ -75,6 +100,8 @@ data class ScopeConfig(
     val threads: List<String> = emptyList(),
     val sites: List<String> = emptyList(),
     val resources: List<String> = emptyList(),
+    /** Only code the diff in `change.diff` (or `task.inputs.diff`) changes. */
+    val changed: Boolean = false,
 )
 
 @Serializable
@@ -115,6 +142,18 @@ data class SchedulerConfig(
     val epsilon: Double = 0.001,
     val replay: String? = null,
     val determinism: DeterminismConfig = DeterminismConfig(),
+    @SerialName("failure_constraints")
+    val failureConstraints: FailureConstraintsConfig = FailureConstraintsConfig(),
+)
+
+/**
+ * D14: a saved bug's constraints come from the resources its failing thread touched in its last
+ * [lastEvents] events, at most [max] of them.
+ */
+@Serializable
+data class FailureConstraintsConfig(
+    @SerialName("last_events") val lastEvents: Int = 10,
+    val max: Int = 50,
 )
 
 /**
@@ -169,8 +208,16 @@ data class EdaConfig(
 /** Adaptive pursuit's rates: quality follows rewards at [alpha], probabilities move at [beta]. */
 @Serializable data class PursuitConfig(val alpha: Double = 0.1, val beta: Double = 0.05)
 
-/** `reset` redraws [count] draws. */
-@Serializable data class ResetConfig(val share: Double = 0.2, val count: Int = 2)
+/**
+ * `reset` redraws [count] draws; near a run's `frontier_step`, among the [frontierWindow] decisions
+ * from it.
+ */
+@Serializable
+data class ResetConfig(
+    val share: Double = 0.2,
+    val count: Int = 2,
+    @SerialName("frontier_window") val frontierWindow: Int = 10,
+)
 
 /**
  * Besides the races where it aims, `swap` keeps at most [racesKept] races per individual to choose

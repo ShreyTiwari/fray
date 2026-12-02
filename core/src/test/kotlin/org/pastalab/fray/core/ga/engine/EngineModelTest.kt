@@ -12,6 +12,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.pastalab.fray.core.concurrency.operations.MemoryOperation
+import org.pastalab.fray.core.concurrency.operations.Operation
 import org.pastalab.fray.core.ga.GaSession
 import org.pastalab.fray.core.ga.config.GaConfigLoader
 import org.pastalab.fray.core.ga.config.RatingsUse
@@ -19,14 +21,18 @@ import org.pastalab.fray.core.ga.genome.DrawKey
 import org.pastalab.fray.core.ga.genome.DrawSource
 import org.pastalab.fray.core.ga.genome.Genome
 import org.pastalab.fray.core.ga.genome.Scope
+import org.pastalab.fray.core.ga.trace.Decision
 import org.pastalab.fray.core.ga.trace.Event
 import org.pastalab.fray.core.ga.trace.EventId
 import org.pastalab.fray.core.ga.trace.Observation
 import org.pastalab.fray.core.ga.trace.Op
 import org.pastalab.fray.core.ga.trace.Outcome
+import org.pastalab.fray.core.ga.trace.Resource
+import org.pastalab.fray.core.ga.trace.ResourceKind
 import org.pastalab.fray.core.ga.trace.RunTrace
 import org.pastalab.fray.core.ga.trace.Site
 import org.pastalab.fray.core.ga.trace.ThreadId
+import org.pastalab.fray.runtime.MemoryOpType
 
 /** The engine without Fray: a stub interpreter, and runs made up from the genome. */
 class EngineModelTest {
@@ -195,6 +201,45 @@ class EngineModelTest {
       engine.finish(planned, trace(planned.genome, result = StringBuilder("history")), 1_000_000)
     }
     assertTrue(engine.population.members.all { it.run.result == "history" })
+  }
+
+  @Test
+  fun aMissedConstraintReachesTheRunRecord() {
+    val engine =
+        engine(
+            "",
+            evaluators =
+                """, {"name": "c", "use": "constraints", "role": "objective", "constraints":
+                    {"c1": {"before": {"thread": "r.0"}, "after": {"thread": "r.1"}}}}""",
+        )
+    val r0 = ThreadId("r.0", "r.0")
+    val r1 = ThreadId("r.1", "r.1")
+    val x = Resource(ResourceKind.FIELD, "C#x")
+    fun write(t: ThreadId) = EventId(t, Site("C.run"), Op.WRITE, x, 0)
+    // r.1 writes first, chosen at decision 0 while r.0's write was pending: c1 is missed there.
+    val operations = java.util.IdentityHashMap<Event, Operation?>()
+    fun event(step: Int, t: ThreadId) =
+        Event(step, write(t)).also {
+          operations[it] = MemoryOperation(1, MemoryOpType.MEMORY_WRITE)
+        }
+    val first = event(0, r1)
+    val decision = Decision(0, mapOf(r0 to event(0, r0), r1 to first), r1, false)
+    val trace =
+        RunTrace(
+            listOf(decision),
+            listOf(first, event(1, r0)),
+            emptyList(),
+            emptyList(),
+            null,
+            Outcome.Pass,
+            operations,
+        )
+    val planned = engine.plan()
+    engine.finish(planned, trace, 1_000_000)
+    assertEquals(
+        listOf<Int?>(0),
+        engine.population.members.single().run.missed.map { it.decidedAt },
+    )
   }
 
   @Test

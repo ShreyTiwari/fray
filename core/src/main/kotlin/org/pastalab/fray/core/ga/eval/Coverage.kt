@@ -10,7 +10,8 @@ import org.pastalab.fray.core.ga.trace.RunTrace
 import org.pastalab.fray.core.ga.trace.fnv1a
 
 /** The stock `coverage` evaluator: features of one kind, scored by rarity or novelty. */
-class Coverage(private val config: EvaluatorConfig) : Evaluator {
+class Coverage(private val config: EvaluatorConfig, private val changed: ChangedCode? = null) :
+    Evaluator {
   override val name = config.name
   private val kind = config.kind ?: "hb_edge"
   override val needs =
@@ -26,6 +27,9 @@ class Coverage(private val config: EvaluatorConfig) : Evaluator {
   private val resources = config.scope.resources.map(::glob)
 
   init {
+    require(!config.scope.changed || changed != null) {
+      "evaluators.$name: scope changed needs change.diff or task.inputs.diff"
+    }
     require(config.score == "rarity" || config.score == "novelty") {
       "evaluators.$name: unknown score '${config.score}'"
     }
@@ -50,7 +54,7 @@ class Coverage(private val config: EvaluatorConfig) : Evaluator {
     val features = HashMap<Long, Int>()
     val firstStep = HashMap<Long, Int>()
     val decidedAt = HashMap<Long, Int>()
-    for ((a, b) in conflictingPairs(trace)) {
+    for ((a, b) in trace.conflictingPairs()) {
       if (!inScope(a.id, b.id)) continue
       if (config.writesToReads && (a.id.op != Op.WRITE || b.id.op != Op.READ)) continue
       val feature = hbEdge(a.id, b.id, config.occurrence)
@@ -60,21 +64,6 @@ class Coverage(private val config: EvaluatorConfig) : Evaluator {
       }
     }
     return Extracted(features, firstStep, decidedAt)
-  }
-
-  /** Each event paired with the last earlier event of another thread that conflicts with it. */
-  private fun conflictingPairs(trace: RunTrace): List<Pair<Event, Event>> {
-    val earlier = HashMap<Pair<Class<*>, Int>, MutableList<Event>>()
-    val pairs = ArrayList<Pair<Event, Event>>()
-    for (b in trace.events) {
-      val op = trace.operations[b] as? RacingOperation ?: continue
-      val group = earlier.getOrPut(op.javaClass to op.resource) { ArrayList() }
-      group
-          .lastOrNull { it.id.thread != b.id.thread && trace.conflicts(it, b) }
-          ?.let { pairs.add(it to b) }
-      group.add(b)
-    }
-    return pairs
   }
 
   private fun state(trace: RunTrace): Extracted {
@@ -126,7 +115,11 @@ class Coverage(private val config: EvaluatorConfig) : Evaluator {
           threads.any { it.matches(e.thread.spawnPath) || it.matches(e.thread.name) }
         }) &&
         (sites.isEmpty() || ends.any { e -> sites.any { it.matches(e.site.method) } }) &&
-        (resources.isEmpty() || resources.any { b.resource != null && it.matches(b.resource.name) })
+        (resources.isEmpty() ||
+            resources.any { b.resource != null && it.matches(b.resource.name) }) &&
+        (changed == null ||
+            ends.any { it.site.method in changed.methods } ||
+            b.resource?.name in changed.fields)
   }
 
   companion object {
