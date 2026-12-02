@@ -153,6 +153,17 @@ data class OperatorsConfig(
     val immigrant: ImmigrantConfig = ImmigrantConfig(),
     val floor: Double = 0.05,
     val pursuit: PursuitConfig = PursuitConfig(),
+    @Serializable(with = EdaShorthand::class) val eda: EdaConfig = EdaConfig(),
+)
+
+/**
+ * Extension E2, off unless given a share: genes sampled from Gaussians refit each generation to the
+ * [topFraction] best individuals without pinned draws.
+ */
+@Serializable
+data class EdaConfig(
+    val share: Double = 0.0,
+    @SerialName("top_fraction") val topFraction: Double = 0.2,
 )
 
 /** Adaptive pursuit's rates: quality follows rewards at [alpha], probabilities move at [beta]. */
@@ -195,6 +206,8 @@ object ReseedShorthand : Shorthand<ReseedConfig>(ReseedConfig.serializer())
 object ResetShorthand : Shorthand<ResetConfig>(ResetConfig.serializer())
 
 object SwapShorthand : Shorthand<SwapConfig>(SwapConfig.serializer())
+
+object EdaShorthand : Shorthand<EdaConfig>(EdaConfig.serializer())
 
 object ImmigrantShorthand : Shorthand<ImmigrantConfig>(ImmigrantConfig.serializer())
 

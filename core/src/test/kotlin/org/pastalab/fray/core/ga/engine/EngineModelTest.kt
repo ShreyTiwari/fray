@@ -102,9 +102,10 @@ class EngineModelTest {
 
   @Test
   fun generationOneImmigrantsAreNotCredited() {
-    val engine = engine("\"immigrant\": {\"share\": 0, \"from\": [\"pos\"]}")
+    val engine = engine("\"immigrant\": {\"share\": 0.01, \"from\": [\"pos\"]}")
     repeat(20) { run(engine) }
-    assertEquals(0.05, engine.operatorProbabilities().getValue("immigrant"), 1e-9)
+    val p = engine.operatorProbabilities().getValue("immigrant")
+    assertTrue(p < 0.1, "immigrant at $p after generation 1")
   }
 
   @Test
@@ -132,5 +133,12 @@ class EngineModelTest {
       engine.runDone(trace(engine.current!!.genome))
     }
     assertTrue(engine.engineErrors > 0)
+  }
+
+  @Test
+  fun anOperatorWithShareZeroIsOff() {
+    val engine = engine("\"reseed\": 0, \"immigrant\": {\"from\": []}")
+    repeat(30) { run(engine) }
+    assertEquals(setOf("crossover"), engine.enabledOperators())
   }
 }

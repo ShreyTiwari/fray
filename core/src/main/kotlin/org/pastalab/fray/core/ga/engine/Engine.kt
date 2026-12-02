@@ -100,13 +100,6 @@ class Engine(
 
   private val runsWith: (Attribution) -> Int = { campaign.view(it.evaluator).runsWith(it.feature) }
   private val immigrant = Immigrant(s.operators.immigrant.from)
-  private val operators: List<Operator> =
-      listOf(
-          Reseed(s.operators.reseed.perturb) { params },
-          Reset(s.operators.reset.count, s.focus.sites.map(::glob), runsWith),
-          Crossover { params },
-          immigrant,
-      ) + interpreter.operators.onEach { it.bind(OperatorContext({ params[it] }, runsWith)) }
   private val shares =
       mapOf(
           "reseed" to s.operators.reseed.share,
@@ -114,7 +107,19 @@ class Engine(
           "crossover" to s.operators.crossover.share,
           "swap" to s.operators.swap.share,
           "immigrant" to s.operators.immigrant.share,
+          "eda" to s.operators.eda.share,
       )
+
+  /** The operators that are on: an operator whose configured share is 0 is off. */
+  private val operators: List<Operator> =
+      (listOf(
+              Reseed(s.operators.reseed.perturb) { params },
+              Reset(s.operators.reset.count, s.focus.sites.map(::glob), runsWith),
+              Crossover { params },
+              immigrant,
+              Eda(s.operators.eda.topFraction) { params },
+          ) + interpreter.operators.onEach { it.bind(OperatorContext({ params[it] }, runsWith)) })
+          .filter { (shares[it.name] ?: s.operators.floor) > 0 }
   private val credit =
       OperatorCredit(
           operators.associate { it.name to (shares[it.name] ?: s.operators.floor) },
@@ -272,6 +277,7 @@ class Engine(
     }
     val op = operators.first { it.name == name }
     if (op === immigrant) return immigrantRun(immigrant.name)
+    if (op.arity == 0) return main(op.apply(emptyList(), rng), op.name, emptyList())
     val a = population.tournament(rng, eligible(op)) ?: return random(index)
     val parents =
         if (op.arity < 2) listOf(a)
@@ -344,12 +350,16 @@ class Engine(
   }
 
   private fun engineError(e: Throwable) {
-    if (engineErrors++ == 0) logger?.info("GA engine error, run continues: $e")
+    if (engineErrors++ == 0)
+        logger?.info("GA engine error, run continues: ${e.stackTraceToString()}")
   }
 
   internal fun interpreterError(e: Throwable, run: RunDecoder) {
     if (interpreterErrors++ == 0) {
-      logger?.info("GA interpreter ${run.planned.interpreter.name} threw in run ${run.index}: $e")
+      logger?.info(
+          "GA interpreter ${run.planned.interpreter.name} threw in run ${run.index}: " +
+              e.stackTraceToString()
+      )
     }
   }
 
@@ -585,6 +595,7 @@ class Engine(
     }
     population.rank()
     newNiches = 0
+    operators.filterIsInstance<Eda>().forEach { it.refit(population) }
   }
 
   fun diagnostics(o: JsonObjectBuilder) {
