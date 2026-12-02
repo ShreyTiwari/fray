@@ -80,6 +80,23 @@ public class GaRun {
       SystemTimeDelegateType time,
       Consumer<RunTrace> onTrace)
       throws Exception {
+    return run(
+        dir, program, iterations, scheduler, gaConfig, record, observer, time, onTrace, false);
+  }
+
+  /** As above; with [explore], the campaign goes on after a bug, as `--explore` does. */
+  public static GaRun run(
+      Path dir,
+      Program program,
+      int iterations,
+      Scheduler scheduler,
+      String gaConfig,
+      boolean record,
+      ScheduleObserver<ThreadContext> observer,
+      SystemTimeDelegateType time,
+      Consumer<RunTrace> onTrace,
+      boolean explore)
+      throws Exception {
     GaRun run = new GaRun();
     Path report = Files.createTempDirectory(dir, "report");
     run.report = report;
@@ -90,7 +107,7 @@ public class GaRun {
     }
     System.setProperty("fray.recordSchedule", Boolean.toString(record));
     try {
-      Configuration config = configuration(report, program, iterations, scheduler, time);
+      Configuration config = configuration(report, program, iterations, scheduler, time, explore);
       if (gaConfig != null) {
         run.session = GaInstaller.INSTANCE.getSession();
         run.session.getRecorder().getListeners().add(onTrace != null ? onTrace : run.traces::add);
@@ -114,7 +131,8 @@ public class GaRun {
       Program program,
       int iterations,
       Scheduler scheduler,
-      SystemTimeDelegateType time) {
+      SystemTimeDelegateType time,
+      boolean explore) {
     return new Configuration(
         new ExecutionInfo(
             new LambdaExecutor(
@@ -135,7 +153,7 @@ public class GaRun {
         scheduler,
         new ControlledRandomProvider(),
         true,
-        false,
+        explore,
         true,
         false,
         false,

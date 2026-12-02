@@ -13,6 +13,9 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
 object GaConfigLoader {
+  private val BASELINE = Regex("random|pos|surw|pct\\d*")
+  private val BUCKETING = Regex("exact|log2|width\\([0-9.eE+-]+\\)|quantiles\\(\\d+\\)")
+
   private val ENGINE_OWNED =
       listOf("--scheduler", "-i", "--iter", "-o", "--output", "-t", "--timeout", "-m", "--memory")
 
@@ -74,6 +77,38 @@ object GaConfigLoader {
     val s = c.scheduler
     require(s.niches.max!! <= s.population.size) {
       "scheduler.niches.max (${s.niches.max}) exceeds scheduler.population.size (${s.population.size})"
+    }
+    require(s.niches.max!! >= 1) {
+      "scheduler.niches.max (${s.niches.max}) must be at least 1; by default it is a quarter of " +
+          "scheduler.population.size"
+    }
+    val froms = listOf(s.operators) + s.islands.mapNotNull { it.operators }
+    for (b in froms.flatMap { it.immigrant.from }) {
+      require(BASELINE.matches(b)) {
+        "scheduler.operators.immigrant.from: unknown baseline '$b' (random, pos, surw, pct, pct<depth>)"
+      }
+    }
+    val evaluators = c.evaluators.map { it.name }.toSet()
+    for (d in s.niches.by!!) {
+      val minhash = Regex("minhash\\((.*)\\)").matchEntire(d)
+      val parts = d.split(":", limit = 2)
+      val bucketing = parts.getOrElse(1) { "exact" }
+      when {
+        d == "outcome" -> {}
+        minhash != null ->
+            require(minhash.groupValues[1] in evaluators) {
+              "scheduler.niches.by: '$d' names no evaluator"
+            }
+        else -> {
+          require('.' in parts[0] && parts[0].substringBefore('.') in evaluators) {
+            "scheduler.niches.by: '$d' is not outcome, minhash(<evaluator>) or <evaluator>.<value>"
+          }
+          require(BUCKETING.matches(bucketing)) {
+            "scheduler.niches.by: unknown bucketing '$bucketing' in '$d' " +
+                "(exact, log2, width(w), quantiles(k))"
+          }
+        }
+      }
     }
     val islands = s.islands.sumOf { it.count }
     require(islands <= c.task.resources.cores) {

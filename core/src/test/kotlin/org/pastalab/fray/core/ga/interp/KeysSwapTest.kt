@@ -57,4 +57,18 @@ class KeysSwapTest {
     }
     assertTrue(checked > 0)
   }
+
+  @Test
+  fun swappedDrawsStayInsideTheOpenInterval() {
+    val tiny =
+        Genome(
+            sources = listOf(DrawSource(Scope.All, 1)),
+            draws = mapOf(DrawKey.Event(eb) to 1e-300),
+        )
+    val child = Keys.swap(tiny, DrawKey.Event(ea), DrawKey.Event(eb), 0, 1e6, 1.0)
+    for (key in listOf(DrawKey.Event(ea), DrawKey.Event(eb))) {
+      val u = child.draw(key)
+      assertTrue(u > 0.0 && u < 1.0, "$key = $u")
+    }
+  }
 }

@@ -80,7 +80,9 @@ class SurwInterpreter : FrayAdapter() {
 class PctInterpreter : FrayAdapter() {
   override val name = "pct"
   override val params = listOf(ParamSpec("depth", 1.0..10.0, 3.0))
-  private var maxStep: Int? = null
+  /** The expected step count in use, for a hall-of-fame entry to replay with. */
+  var maxStep: Int? = null
+    private set
 
   override fun configure(settings: ConfigSection?) {
     maxStep = settings?.int("max_step")

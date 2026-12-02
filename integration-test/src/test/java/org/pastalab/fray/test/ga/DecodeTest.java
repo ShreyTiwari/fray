@@ -45,13 +45,18 @@ public class DecodeTest {
           + " \"role\": \"measure\"},"
           + "{\"name\": \"hbclass\", \"use\": \"coverage\", \"kind\": \"hb_class\", \"role\": \"measure\"}]";
 
-  /** A config with [interpreter] (a JSON object) and further scheduler entries. */
+  /**
+   * A config with [interpreter] (a JSON object) and further scheduler entries. Every run decodes a
+   * random genome: no generation ends, so nothing is bred, and there are no baseline immigrants.
+   */
   static String config(String interpreter, String scheduler) {
     return GaRun.config(
         EVALUATORS
             + ", \"diagnostics\": {\"every_runs\": 5}"
             + ", \"scheduler\": {\"interpreter\": "
             + interpreter
+            + ", \"population\": {\"generation\": 1000000}"
+            + ", \"operators\": {\"immigrant\": {\"from\": []}}"
             + (scheduler.isEmpty() ? "" : ", " + scheduler)
             + "}");
   }

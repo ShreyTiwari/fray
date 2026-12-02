@@ -1,0 +1,136 @@
+package org.pastalab.fray.core.ga.engine
+
+import java.util.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
+import org.pastalab.fray.core.ga.genome.DrawKey
+import org.pastalab.fray.core.ga.genome.DrawSource
+import org.pastalab.fray.core.ga.genome.Genome
+import org.pastalab.fray.core.ga.genome.Scope
+import org.pastalab.fray.core.ga.interp.ParamSpec
+import org.pastalab.fray.core.ga.trace.EventId
+import org.pastalab.fray.core.ga.trace.Op
+import org.pastalab.fray.core.ga.trace.Resource
+import org.pastalab.fray.core.ga.trace.ResourceKind
+import org.pastalab.fray.core.ga.trace.Site
+import org.pastalab.fray.core.ga.trace.ThreadId
+
+class OperatorsTest {
+  private val specs = mapOf("g" to ParamSpec("g", 0.0..10.0, 5.0))
+  private var nextId = 0L
+
+  private fun individual(genome: Genome, record: RunRecord = RunRecord()) =
+      Individual(nextId++, genome, doubleArrayOf(0.0), record)
+
+  private fun event(thread: String, resource: String, k: Int = 0) =
+      EventId(
+          ThreadId(thread, thread),
+          Site("S.run"),
+          Op.WRITE,
+          Resource(ResourceKind.FIELD, resource),
+          k,
+      )
+
+  @Test
+  fun reseedKeepsGenesAndDropsDraws() {
+    val parent =
+        Genome(
+            params = mapOf("g" to 5.0),
+            sources = listOf(DrawSource(Scope.All, 1)),
+            draws = mapOf(DrawKey.Position(0) to 0.3),
+        )
+    val fixed = Reseed(0.0) { specs }.apply(listOf(individual(parent)), Random(1))
+    assertEquals(mapOf("g" to 5.0), fixed.params)
+    assertTrue(fixed.draws.isEmpty() && fixed.pinned.isEmpty())
+    assertEquals(1, fixed.sources.size)
+    assertNotEquals(1L, fixed.sources.single().seed)
+    val moved = Reseed(0.1) { specs }.apply(listOf(individual(parent)), Random(1))
+    assertTrue(moved.params.getValue("g") in 0.0..10.0)
+    assertNotEquals(5.0, moved.params.getValue("g"))
+  }
+
+  @Test
+  fun reseedRefusesPinnedParents() {
+    val pinned =
+        Genome(draws = mapOf(DrawKey.Position(0) to 0.5), pinned = setOf(DrawKey.Position(0)))
+    val reseed = Reseed(0.1) { specs }
+    assertTrue(OperatorInput.UNPINNED_PARENT in reseed.needs)
+    assertFailsWith<IllegalArgumentException> {
+      reseed.apply(listOf(individual(pinned)), Random(1))
+    }
+  }
+
+  @Test
+  fun resetChangesTwoConsultedDraws() {
+    val consulted =
+        listOf(listOf(DrawKey.Position(0), DrawKey.Position(1)), listOf(DrawKey.Position(2)))
+    val parent = Genome(sources = listOf(DrawSource(Scope.All, 4)))
+    val child =
+        Reset(2, emptyList()) { 1 }
+            .apply(listOf(individual(parent, RunRecord(consulted = consulted))), Random(5))
+    assertEquals(2, child.draws.size)
+    assertTrue(consulted.flatten().containsAll(child.draws.keys), child.draws.keys.toString())
+    child.draws.forEach { (k, v) -> assertNotEquals(parent.draw(k), v) }
+    assertEquals(parent.sources, child.sources)
+  }
+
+  @Test
+  fun crossoverByResourceTakesOneParentsDrawsThere() {
+    val x = listOf(event("r.0", "X"), event("r.1", "X", 1))
+    val y = listOf(event("r.0", "Y"), event("r.1", "Y", 1))
+    val a =
+        Genome(
+            sources = listOf(DrawSource(Scope.All, 11)),
+            draws = mapOf(DrawKey.Event(x[0]) to 0.1),
+        )
+    val b =
+        Genome(
+            sources = listOf(DrawSource(Scope.All, 22)),
+            draws = mapOf(DrawKey.Event(y[0]) to 0.9),
+        )
+    val used = RunRecord(consulted = listOf((x + y).map { DrawKey.Event(it) }))
+    val child =
+        Crossover { specs }
+            .child(
+                individual(a, used),
+                individual(b, used),
+                Scope.Events(resource = "X"),
+                Random(3),
+            )
+    for (id in x) assertEquals(a.draw(DrawKey.Event(id)), child.draw(DrawKey.Event(id)))
+    for (id in y) assertEquals(b.draw(DrawKey.Event(id)), child.draw(DrawKey.Event(id)))
+    assertEquals(b.draw(DrawKey.Named("rt", 0)), child.draw(DrawKey.Named("rt", 0)))
+    assertEquals(4, child.draws.size)
+    assertEquals(b.sources, child.sources)
+  }
+
+  @Test
+  fun crossoverTakesGenesFromTheUnpinnedParent() {
+    val pinned =
+        Genome(
+            params = mapOf("g" to 1.0),
+            sources = listOf(DrawSource(Scope.All, 0)),
+            draws = mapOf(DrawKey.Position(0) to 0.5),
+            pinned = setOf(DrawKey.Position(0)),
+        )
+    val free = Genome(params = mapOf("g" to 9.0), sources = listOf(DrawSource(Scope.All, 1)))
+    repeat(20) { seed ->
+      val rng = Random(seed.toLong())
+      assertEquals(
+          mapOf("g" to 9.0),
+          Crossover { specs }
+              .child(individual(pinned), individual(free), Scope.Positions(0, 5), rng)
+              .params,
+      )
+      assertEquals(
+          mapOf("g" to 9.0),
+          Crossover { specs }
+              .child(individual(free), individual(pinned), Scope.Positions(0, 5), rng)
+              .params,
+      )
+    }
+  }
+}

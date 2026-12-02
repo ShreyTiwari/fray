@@ -2,6 +2,7 @@ package org.pastalab.fray.core.ga
 
 import org.pastalab.fray.core.ThreadContext
 import org.pastalab.fray.core.ga.engine.Engine
+import org.pastalab.fray.core.ga.engine.Planned
 import org.pastalab.fray.core.ga.genome.DrawKey
 import org.pastalab.fray.core.ga.genome.Genome
 import org.pastalab.fray.core.ga.genome.GenomeRandom
@@ -38,9 +39,12 @@ class GeneticScheduler internal constructor(rand: Randomness, private val run: R
 /** One decision as the determinism check compares it. */
 data class DecisionLog(val enabled: List<ThreadId>, val chosen: ThreadId, val ranLast: ThreadId?)
 
-/** Decodes one genome into one run's decisions through the engine's interpreter. */
-class RunDecoder internal constructor(val engine: Engine, val genome: Genome, val index: Int) {
-  val reader = GenomeReader(genome) { engine.params[it] }
+/** Decodes one genome into one run's decisions through the interpreter the engine planned. */
+class RunDecoder internal constructor(val engine: Engine, val planned: Planned, val index: Long) {
+  val genome: Genome = planned.genome
+  private val interpreter = planned.interpreter
+  val reader = GenomeReader(genome, planned.specOf)
+  internal val started = System.nanoTime()
 
   /** Fray's own randomness (hash codes, spurious wake-ups) from draws `Named("rt", i)` (D10). */
   internal val runtimeRandom =
@@ -67,7 +71,7 @@ class RunDecoder internal constructor(val engine: Engine, val genome: Genome, va
     if (threads.size == 1) {
       val t = threads[0]
       val id = names.threadId(t)
-      val every = engine.interpreter as? SeesEveryCall
+      val every = interpreter as? SeesEveryCall
       if (every != null) {
         val view =
             DecisionView(
@@ -101,7 +105,7 @@ class RunDecoder internal constructor(val engine: Engine, val genome: Genome, va
     between.clear()
     var thread =
         try {
-          val chosen = engine.interpreter.choose(view)
+          val chosen = interpreter.choose(view)
           contexts[chosen] ?: throw IllegalStateException("chose $chosen, which is not enabled")
         } catch (e: Throwable) {
           engine.interpreterError(e, this)

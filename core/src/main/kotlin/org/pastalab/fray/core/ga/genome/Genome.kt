@@ -85,6 +85,20 @@ sealed interface Scope {
             (thread == null || key.id.thread.spawnPath == thread) &&
             (resource == null || key.id.resource?.name == resource)
   }
+
+  /** Event keys of these events: a prefix of a run, for crossover. */
+  @Serializable
+  @SerialName("event_ids")
+  data class EventIds(val ids: Set<EventId>) : Scope {
+    override fun matches(key: DrawKey) = key is DrawKey.Event && key.id in ids
+  }
+
+  /** Keys both scopes match. */
+  @Serializable
+  @SerialName("and")
+  data class And(val left: Scope, val right: Scope) : Scope {
+    override fun matches(key: DrawKey) = left.matches(key) && right.matches(key)
+  }
 }
 
 @Serializable
@@ -114,6 +128,10 @@ object Draws {
 
   /** The top 52 bits as a double strictly inside (0, 1); with 53, all bits set would round to 1. */
   fun unit(h: Long): Double = ((h ushr 12).toDouble() + 0.5) * TWO_POW_MINUS_52
+
+  /** The smallest and largest values [unit] gives. */
+  val MIN = unit(0L)
+  val MAX = unit(-1L)
 
   fun encode(key: DrawKey): Long =
       when (key) {

@@ -6,9 +6,12 @@ import org.pastalab.fray.core.ThreadContext
 import org.pastalab.fray.core.concurrency.operations.NonRacingOperation
 import org.pastalab.fray.core.concurrency.operations.RacingOperation
 import org.pastalab.fray.core.ga.config.ShapeGroup
+import org.pastalab.fray.core.ga.engine.Operator
+import org.pastalab.fray.core.ga.engine.Swap
 import org.pastalab.fray.core.ga.eval.Need
 import org.pastalab.fray.core.ga.genome.DrawKey
 import org.pastalab.fray.core.ga.genome.DrawSource
+import org.pastalab.fray.core.ga.genome.Draws
 import org.pastalab.fray.core.ga.genome.Genome
 import org.pastalab.fray.core.ga.genome.GenomeReader
 import org.pastalab.fray.core.ga.genome.Scope
@@ -27,6 +30,7 @@ class Keys @JvmOverloads constructor(private val shapeGroups: List<ShapeGroup> =
     Interpreter, SeesEveryCall {
   override val name = "keys"
   override val needs = setOf(Need.SITES, Need.EVENTS, Need.DECISIONS)
+  override val operators: List<Operator> = listOf(Swap(this))
 
   private var delta = 1e-9
   private var maxGroups = 20
@@ -238,8 +242,8 @@ class Keys @JvmOverloads constructor(private val shapeGroups: List<ShapeGroup> =
     private fun key(genome: Genome, draw: DrawKey, factor: Double) =
         if (draw in genome.pinned) genome.draw(draw) else -ln(genome.draw(draw)) / factor
 
-    /** The draw that gives such an event the key [key]. */
+    /** The draw that gives such an event the key [key], kept inside (0, 1). */
     private fun value(genome: Genome, draw: DrawKey, key: Double, factor: Double) =
-        if (draw in genome.pinned) key else exp(-key * factor)
+        if (draw in genome.pinned) key else exp(-key * factor).coerceIn(Draws.MIN, Draws.MAX)
   }
 }

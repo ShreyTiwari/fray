@@ -146,12 +146,29 @@ data class ParamOverride(
 @Serializable
 data class OperatorsConfig(
     @Serializable(with = ReseedShorthand::class) val reseed: ReseedConfig = ReseedConfig(),
-    @Serializable(with = ShareShorthand::class) val reset: ShareConfig = ShareConfig(),
+    @Serializable(with = ResetShorthand::class) val reset: ResetConfig = ResetConfig(),
     @Serializable(with = ShareShorthand::class) val crossover: ShareConfig = ShareConfig(),
-    @Serializable(with = ShareShorthand::class) val swap: ShareConfig = ShareConfig(),
+    @Serializable(with = SwapShorthand::class) val swap: SwapConfig = SwapConfig(),
     @Serializable(with = ImmigrantShorthand::class)
     val immigrant: ImmigrantConfig = ImmigrantConfig(),
     val floor: Double = 0.05,
+    val pursuit: PursuitConfig = PursuitConfig(),
+)
+
+/** Adaptive pursuit's rates: quality follows rewards at [alpha], probabilities move at [beta]. */
+@Serializable data class PursuitConfig(val alpha: Double = 0.1, val beta: Double = 0.05)
+
+/** `reset` redraws [count] draws. */
+@Serializable data class ResetConfig(val share: Double = 0.2, val count: Int = 2)
+
+/**
+ * Besides the races where it aims, `swap` keeps at most [racesKept] races per individual to choose
+ * from.
+ */
+@Serializable
+data class SwapConfig(
+    val share: Double = 0.2,
+    @SerialName("races_kept") val racesKept: Int = 100,
 )
 
 @Serializable data class ShareConfig(val share: Double = 0.2)
@@ -174,6 +191,10 @@ open class Shorthand<T : Any>(serializer: kotlinx.serialization.KSerializer<T>) 
 object ShareShorthand : Shorthand<ShareConfig>(ShareConfig.serializer())
 
 object ReseedShorthand : Shorthand<ReseedConfig>(ReseedConfig.serializer())
+
+object ResetShorthand : Shorthand<ResetConfig>(ResetConfig.serializer())
+
+object SwapShorthand : Shorthand<SwapConfig>(SwapConfig.serializer())
 
 object ImmigrantShorthand : Shorthand<ImmigrantConfig>(ImmigrantConfig.serializer())
 

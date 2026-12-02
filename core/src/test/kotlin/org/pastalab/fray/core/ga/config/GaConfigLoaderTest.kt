@@ -88,4 +88,27 @@ class GaConfigLoaderTest {
       assertTrue(e.message!!.contains(option), e.message)
     }
   }
+
+  private fun rejected(json: String): String =
+      assertFailsWith<IllegalArgumentException> { load("""{"task": $task, $json}""") }.message!!
+
+  @Test
+  fun unknownBaselineIsRejected() {
+    val m = rejected(""""scheduler": {"operators": {"immigrant": {"from": ["pos", "fifo"]}}}""")
+    assertTrue("scheduler.operators.immigrant.from" in m && "fifo" in m, m)
+  }
+
+  @Test
+  fun unknownNicheDescriptorIsRejected() {
+    val bucket = rejected(""""scheduler": {"niches": {"by": ["hb.max:cubes"]}}""")
+    assertTrue("scheduler.niches.by" in bucket && "cubes" in bucket, bucket)
+    val minhash = rejected(""""scheduler": {"niches": {"by": ["minhash(nope)"]}}""")
+    assertTrue("scheduler.niches.by" in minhash && "nope" in minhash, minhash)
+  }
+
+  @Test
+  fun aPopulationTooSmallForANicheIsRejected() {
+    val m = rejected(""""scheduler": {"population": {"size": 2, "generation": 2}}""")
+    assertTrue("scheduler.niches.max" in m, m)
+  }
 }

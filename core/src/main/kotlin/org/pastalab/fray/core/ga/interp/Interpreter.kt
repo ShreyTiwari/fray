@@ -8,7 +8,9 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import org.pastalab.fray.core.ThreadContext
 import org.pastalab.fray.core.ga.config.GaConfig
+import org.pastalab.fray.core.ga.config.InterpreterConfig
 import org.pastalab.fray.core.ga.config.ParamOverride
+import org.pastalab.fray.core.ga.engine.Operator
 import org.pastalab.fray.core.ga.eval.Need
 import org.pastalab.fray.core.ga.eval.pluginLoader
 import org.pastalab.fray.core.ga.genome.DrawKey
@@ -29,6 +31,10 @@ interface Interpreter {
   fun choose(decision: DecisionView): ThreadId
 
   fun importRun(trace: RunTrace): Genome? = null
+
+  /** Operators that only make sense for this interpreter (§2.1), such as `keys`'s `swap`. */
+  val operators: List<Operator>
+    get() = emptyList()
 
   val usesRatings: Boolean
     get() = false
@@ -72,8 +78,10 @@ class ConfigSection(val json: JsonObject) {
 }
 
 /** The configured interpreter: a stock one by `name`, or a `class` from `plugins` (D8). */
-fun buildInterpreter(config: GaConfig): Interpreter {
-  val c = config.scheduler.interpreter
+fun buildInterpreter(
+    config: GaConfig,
+    c: InterpreterConfig = config.scheduler.interpreter,
+): Interpreter {
   val interpreter =
       when {
         c.className != null ->
@@ -81,7 +89,7 @@ fun buildInterpreter(config: GaConfig): Interpreter {
                 as Interpreter
         c.name == "random" -> RandomInterpreter()
         c.name == "pos" -> PosInterpreter()
-        c.name == "pct" -> PctInterpreter()
+        c.name == "pct" || c.name?.matches(Regex("pct\\d+")) == true -> PctInterpreter()
         c.name == "surw" -> SurwInterpreter()
         c.name == "keys" -> Keys(config.scheduler.shapeGroups)
         else ->

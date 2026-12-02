@@ -22,7 +22,8 @@ class Diagnostics(
     if (campaign.runs % everyRuns == 0L) write()
   }
 
-  private fun write() {
+  /** Writes one line now; with the GA engine, at the end of each generation. */
+  fun write() {
     val line = buildJsonObject {
       put("runs", campaign.runs)
       put("wall_s", (System.nanoTime() - start) / 1e9)

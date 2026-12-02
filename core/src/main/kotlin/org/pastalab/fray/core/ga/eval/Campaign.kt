@@ -1,6 +1,7 @@
 package org.pastalab.fray.core.ga.eval
 
 import org.pastalab.fray.core.ga.trace.RunTrace
+import org.pastalab.fray.core.ga.trace.fnv1a
 
 /**
  * What the campaign knows about each evaluator: feature counts, recent runs, and the extracts of
@@ -77,6 +78,15 @@ class Campaign(val evaluators: Map<String, Evaluator>, private val window: Int =
   }
 
   fun forget(runId: Long) = stats.values.forEach { it.extracts.remove(runId) }
+
+  /** How many runs' extracts are kept. */
+  fun kept(): Int = stats.values.flatMapTo(HashSet()) { it.extracts.keys }.size
+
+  /** A kept run's features under every evaluator, each tagged with its evaluator. */
+  fun featureSet(runId: Long): Set<Long> =
+      stats.flatMapTo(HashSet()) { (name, s) ->
+        s.extracts[runId]?.features?.keys?.map { mix(it xor fnv1a(name)) } ?: emptyList()
+      }
 
   fun view(evaluator: String): CampaignView = stats.getValue(evaluator)
 

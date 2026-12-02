@@ -28,14 +28,14 @@ class GaSession(
               (interpreter?.let { it.needs + Need.EVENTS } ?: emptySet()),
       )
   val campaign = Campaign(evaluators)
-  val engine = interpreter?.let { Engine(config, it, recorder, logger) }
   private val diagnostics =
       Diagnostics(campaign, report, config.diagnostics.everyRuns) { engine?.diagnostics(this) }
+  val engine: Engine? =
+      interpreter?.let { Engine(config, it, recorder, campaign, diagnostics, report, logger) }
 
   init {
     recorder.listeners.add {
-      campaign.add(it)
-      engine?.runDone(it)
+      if (engine != null) engine.runDone(it) else campaign.add(it)
       diagnostics.afterRun()
     }
   }

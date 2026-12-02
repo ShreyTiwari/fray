@@ -32,6 +32,12 @@ class TraceRecorder(private val report: Path, identity: ThreadIdentity, needs: S
   private var decisions = ArrayList<Decision>()
   private var events = ArrayList<Event>()
   private var schedule = ArrayList<EventId>()
+  private var decisionCalls = ArrayList<Int>()
+
+  /** Where Fray saved this run's recording, if it saved one. */
+  var lastRecording: Path? = null
+    private set
+
   private var operations = IdentityHashMap<Event, Operation?>()
   private var lastThread: ThreadContext? = null
   private val dumpLimit = Integer.getInteger("fray.ga.dumpTraces", 0)
@@ -45,6 +51,8 @@ class TraceRecorder(private val report: Path, identity: ThreadIdentity, needs: S
     decisions = ArrayList()
     events = ArrayList()
     schedule = ArrayList()
+    decisionCalls = ArrayList()
+    lastRecording = null
     operations = IdentityHashMap()
     lastThread = null
     probes?.reset()
@@ -72,6 +80,7 @@ class TraceRecorder(private val report: Path, identity: ThreadIdentity, needs: S
           if (recordDecisions) operations[event] = p.conflictOp
         }
         if (recordDecisions) {
+          decisionCalls.add(schedule.size)
           val last = lastThread
           val preemptive = last != null && last !== scheduled && enabledThreads.any { it === last }
           decisions.add(Decision(step, pending, threads.threadId(scheduled), preemptive))
@@ -108,6 +117,7 @@ class TraceRecorder(private val report: Path, identity: ThreadIdentity, needs: S
             outcome(bugFound),
             operations,
             schedule,
+            decisionCalls,
         )
     if (dumped < dumpLimit) {
       dumped++
@@ -119,7 +129,9 @@ class TraceRecorder(private val report: Path, identity: ThreadIdentity, needs: S
     listeners.forEach { it.accept(trace) }
   }
 
-  override fun saveToReportFolder(path: Path) {}
+  override fun saveToReportFolder(path: Path) {
+    lastRecording = path
+  }
 
   override fun field(obj: Any?, owner: String, name: String, type: MemoryOpType) {
     names.field(obj, owner, name, type)
