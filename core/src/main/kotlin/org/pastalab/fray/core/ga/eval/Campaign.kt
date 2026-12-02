@@ -65,7 +65,6 @@ class Campaign(
     val scores = LinkedHashMap<String, Double>()
     val values = LinkedHashMap<String, Double>()
     val attributions = ArrayList<Attribution>()
-    val missed = ArrayList<Attribution>()
     for ((name, evaluator) in evaluators) {
       val x = evaluator.extract(trace)
       val s = stats.getValue(name)
@@ -75,16 +74,11 @@ class Campaign(
             .firstOrNull { it.step == step }
             ?.let { attributions.add(Attribution(name, feature, it, x.decidedAt[feature])) }
       }
-      for ((feature, step) in x.decidedAt) {
-        if (feature in x.features) continue
-        val d = trace.decisions.getOrNull(step) ?: continue
-        d.pending[d.chosen]?.let { missed.add(Attribution(name, feature, it, step)) }
-      }
       if (keep) s.extracts[runId] = x
       evaluator.score(x, s).forEach { (k, v) -> scores["$name.$k"] = v }
       x.values.forEach { (k, v) -> values["$name.$k"] = v }
     }
-    return RunFeedback(runId, seed, trace.outcome, scores, values, attributions, missed)
+    return RunFeedback(runId, seed, trace.outcome, scores, values, attributions)
   }
 
   fun forget(runId: Long) = stats.values.forEach { it.extracts.remove(runId) }

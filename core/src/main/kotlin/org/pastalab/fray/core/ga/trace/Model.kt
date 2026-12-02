@@ -85,8 +85,6 @@ data class RunTrace(
     val schedule: List<EventId> = emptyList(),
     /** For each decision, the index in [schedule] of its scheduling call. */
     val decisionCalls: List<Int> = emptyList(),
-    /** For a failed run, the thread that failed, as its events name it, when it can be told. */
-    val failing: ThreadId? = null,
 ) {
   fun conflicts(a: Event, b: Event): Boolean {
     val x = operations[a] as? RacingOperation ?: return false

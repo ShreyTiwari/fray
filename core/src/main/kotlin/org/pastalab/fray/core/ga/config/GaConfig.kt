@@ -136,24 +136,11 @@ data class SchedulerConfig(
     val ratings: RatingsConfig = RatingsConfig(),
     val focus: FocusConfig = FocusConfig(),
     val identity: IdentityConfig = IdentityConfig(),
-    /** One island per core when left out (§5). */
     /** Optional: independent campaigns run side by side and merged at the end (§1.6). */
     val parallel: List<ParallelConfig>? = null,
     val epsilon: Double = 0.001,
     val replay: String? = null,
     val determinism: DeterminismConfig = DeterminismConfig(),
-    @SerialName("failure_constraints")
-    val failureConstraints: FailureConstraintsConfig = FailureConstraintsConfig(),
-)
-
-/**
- * D14: a saved bug's constraints come from the resources its failing thread touched in its last
- * [lastEvents] events, at most [max] of them.
- */
-@Serializable
-data class FailureConstraintsConfig(
-    @SerialName("last_events") val lastEvents: Int = 10,
-    val max: Int = 50,
 )
 
 /**

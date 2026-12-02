@@ -113,7 +113,7 @@ class ConstraintsTest {
   }
 
   @Test
-  fun anUnsatisfiedConstraintPointsAtTheDecisionThatReversedIt() {
+  fun anUnsatisfiedConstraintIsNoFeatureAndHasNoDecision() {
     // Deposit reads and writes before withdraw reads: c2 is violated at step 18.
     val x =
         constraints.extract(
@@ -127,7 +127,7 @@ class ConstraintsTest {
         )
     assertEquals(0.0, x.values["sat.c2"])
     assertFalse(Constraints.feature("c2") in x.features)
-    assertEquals(18, x.decidedAt[Constraints.feature("c2")])
+    assertFalse(Constraints.feature("c2") in x.decidedAt)
   }
 
   @Test
@@ -174,54 +174,6 @@ class ConstraintsTest {
   }
 
   @Test
-  fun fromFailureKeepsTheOrdersOnTheFailingThreadsResources() {
-    val main = ThreadId("r", "r")
-    val other = Resource(ResourceKind.FIELD, "Account#other")
-    // Thread start-up runs with no program frame: neither the failing thread's own events nor
-    // either end of a constraint.
-    val thread = Resource(ResourceKind.MONITOR, "java.lang.Thread")
-    val events =
-        listOf(
-            id(main, "(no method outside Fray)", Op.WRITE, other),
-            id(r1, "(no method outside Fray)", Op.WRITE, thread),
-            id(main, "Main.main", Op.WRITE, thread),
-            id(main, "Main.main", Op.WRITE),
-            depositRead,
-            withdrawRead,
-            depositWrite,
-            withdrawWrite,
-            id(r1, "Account.deposit", Op.WRITE, other),
-            id(r2, "Account.withdraw", Op.READ, other),
-            id(main, "Main.main", Op.READ),
-        )
-    val operations = IdentityHashMap<Event, Operation?>()
-    val list = events.mapIndexed { i, e -> Event(i, e).also { operations[it] = op(e) } }
-    fun failed(failing: ThreadId?) =
-        RunTrace(
-            emptyList(),
-            list,
-            emptyList(),
-            emptyList(),
-            null,
-            Outcome.Bug("AssertionError at Main.main"),
-            operations,
-            failing = failing,
-        )
-    val extracted = Constraints.fromFailure(failed(main), lastEvents = 10, max = 3)
-    assertEquals(
-        mapOf(
-            "c1" to ConstraintConfig(full(withdrawRead), full(depositWrite)),
-            "c2" to ConstraintConfig(full(depositWrite), full(withdrawWrite)),
-            "c3" to ConstraintConfig(full(withdrawWrite), full(events.last())),
-        ),
-        extracted,
-    )
-    val all = Constraints.fromFailure(failed(main), lastEvents = 10, max = 50)
-    assertEquals(5, all.size, all.toString())
-    assertEquals(emptyMap(), Constraints.fromFailure(failed(null), 10, 50))
-  }
-
-  @Test
   fun shortNamesMatchAsDottedSuffixes() {
     val id =
         EventId(
@@ -243,7 +195,7 @@ class ConstraintsTest {
   }
 
   @Test
-  fun patternsThatMatchOneEventAreNeverSatisfiedNorAimedAt() {
+  fun patternsThatMatchOneEventAreNeverSatisfied() {
     val same =
         Constraints(
             EvaluatorConfig(
@@ -258,36 +210,4 @@ class ConstraintsTest {
     assertEquals(0.0, x.values["sat.c1"])
     assertTrue(x.decidedAt.isEmpty())
   }
-
-  @Test
-  fun withoutSitesExtractedPatternsLeaveTheSiteOut() {
-    val main = ThreadId("r", "r")
-    val w = EventId(main, Site(""), Op.WRITE, balance, 0)
-    val r = EventId(r1, Site(""), Op.READ, balance, 0)
-    val operations = IdentityHashMap<Event, Operation?>()
-    val list =
-        listOf(w, r, w.copy(k = 1)).mapIndexed { i, e ->
-          Event(i, e).also { operations[it] = op(e) }
-        }
-    val trace =
-        RunTrace(
-            emptyList(),
-            list,
-            emptyList(),
-            emptyList(),
-            null,
-            Outcome.Bug("AssertionError"),
-            operations,
-            failing = main,
-        )
-    val extracted = Constraints.fromFailure(trace, 10, 50)
-    assertEquals(2, extracted.size)
-    assertTrue(
-        extracted.values.all { it.before.site == null && it.after.site == null },
-        extracted.toString(),
-    )
-  }
-
-  private fun full(e: EventId) =
-      EventPattern(e.thread.spawnPath, e.site.method, e.op, e.resource!!.name, e.k)
 }

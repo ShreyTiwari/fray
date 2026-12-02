@@ -45,7 +45,6 @@ class TraceRecorder(
 
   private var operations = IdentityHashMap<Event, Operation?>()
   private var lastThread: ThreadContext? = null
-  private var reported: ThreadId? = null
   private val dumpLimit = Integer.getInteger("fray.ga.dumpTraces", 0)
   private var dumped = 0
   private val json = Json { allowStructuredMapKeys = true }
@@ -61,7 +60,6 @@ class TraceRecorder(
     lastRecording = null
     operations = IdentityHashMap()
     lastThread = null
-    reported = null
     probes?.reset()
     FrayProbe.sink = probes
   }
@@ -111,10 +109,7 @@ class TraceRecorder(
 
   override fun onContextSwitch(current: ThreadContext, next: ThreadContext) {}
 
-  /** Fray reports a bug on the failing thread (in explore mode, only a campaign's first bug). */
-  override fun onReportError(throwable: Throwable) {
-    reported = threads.eventThread(threads.threadId(Thread.currentThread()))
-  }
+  override fun onReportError(throwable: Throwable) {}
 
   override fun onExecutionDone(bugFound: Throwable?) {
     FrayProbe.sink = null
@@ -130,7 +125,6 @@ class TraceRecorder(
             operations,
             schedule,
             decisionCalls,
-            failing(bugFound),
         )
     if (dumped < dumpLimit) {
       dumped++
@@ -156,29 +150,6 @@ class TraceRecorder(
   override fun array(obj: Any, index: Int, type: MemoryOpType) = names.array(obj, index, type)
 
   override fun unsafe(obj: Any, offset: Long, type: MemoryOpType) = names.unsafe(obj, offset, type)
-
-  /**
-   * The thread that failed: the one Fray reported the bug on; otherwise, from the innermost frame
-   * of the exception's stack out, the last thread with a program event in that frame's method. For
-   * a deadlock, the thread of the last program event. Null when none of these applies.
-   */
-  private fun failing(e: Throwable?): ThreadId? {
-    e ?: return null
-    reported?.let {
-      return it
-    }
-    val inProgram = events.filter { EventNamer.inProgram(it.id.site.method) }
-    if (e is DeadlockException) return inProgram.lastOrNull()?.id?.thread
-    for (frame in e.stackTrace) {
-      val method = "${frame.className}.${frame.methodName}"
-      inProgram
-          .lastOrNull { it.id.site.method == method }
-          ?.let {
-            return it.id.thread
-          }
-    }
-    return null
-  }
 
   private fun outcome(e: Throwable?): Outcome =
       when (e) {

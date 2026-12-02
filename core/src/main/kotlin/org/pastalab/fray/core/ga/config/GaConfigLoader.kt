@@ -173,11 +173,6 @@ object GaConfigLoader {
         "evaluators.${e.name}.weight_floor (${e.weightFloor}) must be positive"
       }
     }
-    val fc = s.failureConstraints
-    require(fc.lastEvents >= 1) {
-      "scheduler.failure_constraints.last_events (${fc.lastEvents}) must be at least 1"
-    }
-    require(fc.max >= 1) { "scheduler.failure_constraints.max (${fc.max}) must be at least 1" }
     for (o in froms) {
       require(o.reset.frontierWindow >= 0) {
         "scheduler.operators.reset.frontier_window (${o.reset.frontierWindow}) must not be negative"

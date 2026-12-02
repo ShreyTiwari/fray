@@ -53,11 +53,6 @@ data class RunFeedback(
     val scores: Map<String, Double>,
     val values: Map<String, Double>,
     val newFeatures: List<Attribution>,
-    /**
-     * Directed parts the run missed, each with the decision that settled it against the run: an
-     * evaluator's `decidedAt` for a feature the run does not have.
-     */
-    val missed: List<Attribution> = emptyList(),
 )
 
 data class Attribution(

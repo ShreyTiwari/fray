@@ -48,12 +48,9 @@ internal fun usedDraws(parent: Individual): Genome {
   return genome.copy(draws = genome.draws.filterKeys { it in consulted || it in genome.pinned })
 }
 
-/**
- * Decision steps that fixed the parent's rarest new features or settled directed parts it missed,
- * rarest first.
- */
+/** Decision steps that fixed the parent's rarest new features, rarest first. */
 private fun aimed(parent: Individual, runsWith: (Attribution) -> Int): List<Int> =
-    (parent.run.attributions + parent.run.missed)
+    parent.run.attributions
         .filter { it.decidedAt != null }
         .sortedBy(runsWith)
         .mapNotNull { it.decidedAt }
@@ -81,8 +78,8 @@ class Reseed(private val perturb: Double, private val params: () -> Map<String, 
 
 /**
  * Redraws [count] draws the parent's run consulted: first at the decisions that fixed its rarest
- * new features or settled parts it missed, then at the [frontierWindow] decisions from each
- * `frontier_step` its evaluators gave, then uniformly; within [focus] (site patterns) if set.
+ * new features, then at the [frontierWindow] decisions from each `frontier_step` its evaluators
+ * gave, then uniformly; within [focus] (site patterns) if set.
  */
 class Reset(
     private val count: Int,
@@ -236,8 +233,7 @@ class Immigrant(val from: List<String>) : Operator {
 
 /**
  * §2.3's `swap` for the `keys` interpreter: exchanges the keys of two racing events at one
- * decision, aimed at the decisions that fixed the parent's rarest new features or settled parts it
- * missed.
+ * decision, aimed at the decisions that fixed the parent's rarest new features.
  */
 class Swap(private val keys: Keys) : Operator {
   override val name = "swap"

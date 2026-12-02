@@ -132,10 +132,6 @@ class GaConfigLoaderTest {
         listOf(
             evaluator(""""window": 0,""") to "evaluators.c.window",
             evaluator(""""weight_floor": 0,""") to "evaluators.c.weight_floor",
-            """"scheduler": {"failure_constraints": {"last_events": 0}}""" to
-                "scheduler.failure_constraints.last_events",
-            """"scheduler": {"failure_constraints": {"max": 0}}""" to
-                "scheduler.failure_constraints.max",
             """"scheduler": {"operators": {"reset": {"frontier_window": -1}}}""" to
                 "scheduler.operators.reset.frontier_window",
         )) {

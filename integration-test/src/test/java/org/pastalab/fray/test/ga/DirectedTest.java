@@ -1,6 +1,5 @@
 package org.pastalab.fray.test.ga;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
@@ -11,7 +10,6 @@ import java.util.Random;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pastalab.fray.core.command.SystemTimeDelegateType;
-import org.pastalab.fray.core.ga.trace.RunTrace;
 import org.pastalab.fray.core.randomness.ControlledRandom;
 import org.pastalab.fray.core.scheduler.POSScheduler;
 import org.pastalab.fray.core.scheduler.Scheduler;
@@ -85,10 +83,6 @@ public class DirectedTest {
                       + seed
                       + "}"));
       ga.add(runs(run));
-      if (run.result != null) {
-        RunTrace failed = run.traces.get(run.traces.size() - 1);
-        assertEquals("r.1", failed.getFailing().getSpawnPath(), "the checker failed");
-      }
       Map<String, Double> sat = run.session.getCampaign().meanValues("between");
       assertTrue(sat.get("sat.c1") > 0 && sat.get("sat.c2") > 0, "seed " + seed + ": " + sat);
       pos.add(
