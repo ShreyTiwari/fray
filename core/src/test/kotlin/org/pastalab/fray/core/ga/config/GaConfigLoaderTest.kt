@@ -45,9 +45,6 @@ class GaConfigLoaderTest {
     )
     assertEquals(0.01, s.ratings.floor)
     assertEquals(RatingsUse.AUTO, s.ratings.use)
-    with(c.agent.triggers) {
-      assertEquals(listOf(20, 10, 20), listOf(plateauGenerations, minGapGenerations, maxCalls))
-    }
     assertEquals(ThreadIdentity.SPAWN_PATH, s.identity.thread)
     assertEquals(0.001, s.epsilon)
   }
@@ -68,7 +65,6 @@ class GaConfigLoaderTest {
     assertEquals("Evictor-*", c.scheduler.shapeGroups[0].threads.name)
     assertEquals("pct", c.scheduler.parallel!![1].interpreter?.name)
     assertEquals(listOf("hb"), c.scheduler.parallel!![1].objectives)
-    assertEquals(listOf("values.new == 0 for 20 generations"), c.agent.wakeIf)
   }
 
   @Test
@@ -91,6 +87,13 @@ class GaConfigLoaderTest {
 
   private fun rejected(json: String): String =
       assertFailsWith<IllegalArgumentException> { load("""{"task": $task, $json}""") }.message!!
+
+  @Test
+  fun anAgentSectionIsRejected() {
+    // Triggers are the campaign skill's to report, from the diagnostics, after the campaign.
+    val m = rejected(""""agent": {"triggers": {"plateau_generations": 20}}""")
+    assertTrue("agent" in m, m)
+  }
 
   @Test
   fun unknownBaselineIsRejected() {

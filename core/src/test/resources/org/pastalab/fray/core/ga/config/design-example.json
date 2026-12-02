@@ -50,9 +50,5 @@
       {"count": 4, "interpreter": {"name": "pct", "settings": {}}, "objectives": ["hb"]}
     ]
   },
-  "diagnostics": {"every_runs": 100, "top_fraction": 0.2},
-  "agent": {
-    "triggers": {"plateau_generations": 20, "min_gap_generations": 10, "max_calls": 20},
-    "wake_if": ["values.new == 0 for 20 generations"]
-  }
+  "diagnostics": {"every_runs": 100, "top_fraction": 0.2}
 }

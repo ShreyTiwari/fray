@@ -17,7 +17,6 @@ data class GaConfig(
     val change: Change = Change(),
     val scheduler: SchedulerConfig = SchedulerConfig(),
     val diagnostics: DiagnosticsConfig = DiagnosticsConfig(),
-    val agent: AgentConfig = AgentConfig(),
     val plugins: List<String> = emptyList(),
 )
 
@@ -306,17 +305,4 @@ data class ParallelConfig(
 data class DiagnosticsConfig(
     @SerialName("every_runs") val everyRuns: Int = 100,
     @SerialName("top_fraction") val topFraction: Double = 0.2,
-)
-
-@Serializable
-data class AgentConfig(
-    val triggers: TriggersConfig = TriggersConfig(),
-    @SerialName("wake_if") val wakeIf: List<String> = emptyList(),
-)
-
-@Serializable
-data class TriggersConfig(
-    @SerialName("plateau_generations") val plateauGenerations: Int = 20,
-    @SerialName("min_gap_generations") val minGapGenerations: Int = 10,
-    @SerialName("max_calls") val maxCalls: Int = 20,
 )
