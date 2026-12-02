@@ -3,7 +3,6 @@ import argparse
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 
@@ -38,19 +37,17 @@ def run(args):
     task = full["task"]
     program, resources = task["program"], task["resources"]
     output = os.path.abspath(args.output)
-    islands = sum(i.get("count", 1) for i in full.get("scheduler", {}).get("islands", []))
-    islands = islands or resources["cores"]
-    if args.baseline is not None or islands == 1:
+    count = sum(p.get("count", 1) for p in full.get("scheduler", {}).get("parallel", [])) or 1
+    if args.baseline is not None or count == 1:
         return subprocess.call(command(config, program, resources, output, args.baseline))
-    # One Fray process per island (D13), each told its index and the campaign directory. Sync
-    # files of an earlier campaign in the same directory would pass for this one's.
-    shutil.rmtree(os.path.join(output, "sync"), ignore_errors=True)
+    # Optional (design §1.6): independent campaigns side by side, one Fray process each, each told
+    # its index; they share nothing, and their results are merged at the end.
     os.makedirs(output, exist_ok=True)
     procs = []
-    for i in range(islands):
-        log = open(os.path.join(output, f"island-{i}.log"), "w")
-        jvm = [f"-Dfray.ga.island={i}", f"-Dfray.ga.campaign={output}"]
-        cmd = command(config, program, resources, os.path.join(output, f"island-{i}"), None, jvm)
+    for i in range(count):
+        log = open(os.path.join(output, f"campaign-{i}.log"), "w")
+        out = os.path.join(output, f"campaign-{i}")
+        cmd = command(config, program, resources, out, None, [f"-Dfray.ga.parallel={i}"])
         procs.append(subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT))
     try:
         codes = [p.wait() for p in procs]
@@ -58,19 +55,16 @@ def run(args):
         for p in procs:
             p.terminate()
         codes = [p.wait() for p in procs]
-    # An island ended cleanly if it exited normally (255: Fray found a bug) and wrote its state.
-    dead = [
-        i for i in range(islands)
-        if codes[i] not in (0, 255) or not os.path.exists(sync_dir(output, i, "state.json"))
-    ]
-    merge(output, islands, dead)
+    # A campaign ended cleanly if it exited normally (255: Fray found a bug) and wrote its results.
+    dead = [i for i in range(count) if codes[i] not in (0, 255) or read_json(final(output, i)) is None]
+    merge(output, count, dead)
     for i in dead:
-        print(f"fray-ga: island {i} died (exit {codes[i]}); see island-{i}.log", file=sys.stderr)
+        print(f"fray-ga: campaign {i} died (exit {codes[i]}); see campaign-{i}.log", file=sys.stderr)
     return 1 if dead else max(codes)
 
 
-def sync_dir(output, island, *name):
-    return os.path.join(output, "sync", f"island-{island}", *name)
+def final(output, i):
+    return os.path.join(output, f"campaign-{i}", "ga", "final.json")
 
 
 def read_json(path):
@@ -90,57 +84,34 @@ def last_line(path):
         return None
 
 
-def merge(output, islands, dead):
-    """The campaign's diagnostics line: the islands' merged, with the §5 `islands` section."""
-    states = {i: read_json(sync_dir(output, i, "state.json")) for i in range(islands)}
-    counts = {i: (read_json(sync_dir(output, i, "counts.json")) or {}).get("counts", {}) for i in range(islands)}
-    lines = {i: last_line(os.path.join(output, f"island-{i}", "ga", "diagnostics.jsonl")) for i in range(islands)}
-    evaluators = sorted({e for c in counts.values() for e in c})
-    sets = {e: [set(counts[i].get(e, {})) for i in range(islands)] for e in evaluators}
-    jaccard = {}
-    for e, s in sets.items():
-        pairs = [(a, b) for x, a in enumerate(s) for b in s[x + 1:] if a or b]
-        if pairs:
-            jaccard[e] = sum(len(a & b) / len(a | b) for a, b in pairs) / len(pairs)
-    hb_class = {n for st in states.values() if st for n in st.get("hb_class", [])}
-    seen = [f for e in hb_class for s in sets.get(e, []) for f in s]
-    repeated = None
-    if seen:
-        times = {}
-        for f in seen:
-            times[f] = times.get(f, 0) + 1
-        repeated = sum(1 for n in times.values() if n > 1) / len(times)
+def merge(output, count, dead):
+    """The campaigns' results merged: runs, distinct features and bugs over all of them."""
+    finals = {}
+    for i in range(count):
+        # A dead campaign's last diagnostics line has its runs and bugs up to that line.
+        finals[i] = read_json(final(output, i)) or last_line(
+            os.path.join(output, f"campaign-{i}", "ga", "diagnostics.jsonl")) or {}
+    features = {}
+    for f in finals.values():
+        for evaluator, keys in f.get("features", {}).items():
+            features.setdefault(evaluator, set()).update(keys)
     hall = {}
-    # An island's final state has all its runs and bugs; a dead island's last diagnostics line,
-    # those up to it.
-    finals = {i: states[i] or lines[i] or {} for i in range(islands)}
-    for final in finals.values():
-        for h in final.get("hall_of_fame", []):
+    for f in finals.values():
+        for h in f.get("hall_of_fame", []):
             if h["signature"] not in hall or h["wall_s"] < hall[h["signature"]]["wall_s"]:
                 hall[h["signature"]] = h
-    pending = 0
-    for i in range(islands):
-        inbox = sync_dir(output, i, "inbox")
-        pending += len(os.listdir(inbox)) if os.path.isdir(inbox) else 0
-    per_island = {}
-    for i, st in states.items():
-        if st:
-            per_island[str(i)] = {
-                "runs": st["runs"], "group": st["group"], "sent": st["sent"], "taken": st["taken"],
-                "credit_per_s": st["credited"] / max(st["wall_s"], 1e-9),
-            }
     line = {
         "runs": sum(f.get("runs", 0) for f in finals.values()),
-        "evaluators": {e: {"features": len(set().union(*sets[e]))} for e in evaluators},
+        "evaluators": {e: {"features": len(keys)} for e, keys in features.items()},
         "hall_of_fame": sorted(hall.values(), key=lambda h: h["wall_s"]),
-        "islands": {
-            "count": islands, "dead": dead, "jaccard": jaccard, "repeated_hb_class": repeated,
-            "migrants": {
-                "sent": sum(st["sent"] for st in states.values() if st),
-                "taken": sum(st["taken"] for st in states.values() if st),
-                "pending": pending,
+        "parallel": {
+            "count": count,
+            "dead": dead,
+            "campaigns": {
+                str(i): {"runs": f.get("runs", 0),
+                         "features": {e: len(k) for e, k in f.get("features", {}).items()}}
+                for i, f in finals.items()
             },
-            "per_island": per_island,
         },
     }
     os.makedirs(os.path.join(output, "ga"), exist_ok=True)

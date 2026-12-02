@@ -4,7 +4,6 @@ import java.nio.file.Path
 import org.pastalab.fray.core.command.Configuration
 import org.pastalab.fray.core.ga.config.Capture
 import org.pastalab.fray.core.ga.config.GaConfigLoader
-import org.pastalab.fray.core.ga.island.Sync
 import org.pastalab.fray.core.ga.trace.MemoryHook
 import org.pastalab.fray.instrumentation.base.memory.CaptureScope
 
@@ -13,19 +12,13 @@ object GaInstaller {
     private set
 
   fun install(config: Configuration, path: String) {
-    val island = System.getProperty(ISLAND)?.toInt()
-    // Without an island index (a single island, or Fray run directly), island 0's config.
-    val islands = GaConfigLoader.islands(Path.of(path))
-    val gaConfig = islands[island ?: 0]
+    // One of several parallel campaigns (§1.6) when the launcher gives an index; otherwise the one.
+    val index = System.getProperty(PARALLEL)?.toInt()
+    val gaConfig = GaConfigLoader.parallel(Path.of(path))[index ?: 0]
     setCapture(gaConfig.feedback.capture)
-    val genetic = config.scheduler is GeneticScheduler
-    // One Fray process per island (D13), sharing the campaign directory the launcher gives.
-    val sync =
-        island
-            ?.takeIf { genetic }
-            ?.let { Sync(Path.of(System.getProperty(CAMPAIGN)), it, islands.map(Sync::groupOf)) }
-    val ga = GaSession(gaConfig, config.report, genetic, config.frayLogger, sync)
-    if (sync != null) Runtime.getRuntime().addShutdownHook(Thread { ga.engine?.closeIsland() })
+    val ga =
+        GaSession(gaConfig, config.report, config.scheduler is GeneticScheduler, config.frayLogger)
+    if (index != null) Runtime.getRuntime().addShutdownHook(Thread { ga.writeFinal() })
     config.scheduleObservers.add(ga.recorder)
     config.testStatusObservers.add(ga.recorder)
     MemoryHook.sink = ga.recorder
@@ -34,8 +27,7 @@ object GaInstaller {
     config.frayLogger.info("GA config loaded from $path")
   }
 
-  const val ISLAND = "fray.ga.island"
-  const val CAMPAIGN = "fray.ga.campaign"
+  const val PARALLEL = "fray.ga.parallel"
 
   /** Publishes `feedback.capture` for the instrumenter, which reads it as classes load. */
   private fun setCapture(capture: List<Capture>) {

@@ -138,8 +138,8 @@ data class SchedulerConfig(
     val focus: FocusConfig = FocusConfig(),
     val identity: IdentityConfig = IdentityConfig(),
     /** One island per core when left out (§5). */
-    val islands: List<IslandConfig>? = null,
-    @SerialName("migrate_every_runs") val migrateEveryRuns: Int = 200,
+    /** Optional: independent campaigns run side by side and merged at the end (§1.6). */
+    val parallel: List<ParallelConfig>? = null,
     val epsilon: Double = 0.001,
     val replay: String? = null,
     val determinism: DeterminismConfig = DeterminismConfig(),
@@ -292,8 +292,9 @@ enum class ThreadIdentity {
   @SerialName("none") NONE,
 }
 
+/** [count] campaigns, each with these settings over the campaign's. */
 @Serializable
-data class IslandConfig(
+data class ParallelConfig(
     val count: Int,
     val interpreter: InterpreterConfig? = null,
     val objectives: List<String>? = null,

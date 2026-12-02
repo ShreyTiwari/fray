@@ -13,13 +13,7 @@ class Campaign(
     windows: Map<String, Int> = emptyMap(),
 ) {
   private class Stats(val window: Int) : CampaignView {
-    /** This island's counts; [external] holds the other islands' (§1.6). */
     val counts = HashMap<Long, Int>()
-    var external: Map<Long, Int> = emptyMap()
-    var externalRuns = 0L
-
-    /** Distinct features in this island's counts or another's. */
-    var known = 0
     override var runs = 0
     var q1 = 0
     var q2 = 0
@@ -28,7 +22,7 @@ class Campaign(
     val recentValues = ArrayDeque<Map<String, Double>>()
     val extracts = HashMap<Long, Extracted>()
 
-    override fun runsWith(feature: Long) = (counts[feature] ?: 0) + (external[feature] ?: 0)
+    override fun runsWith(feature: Long) = counts[feature] ?: 0
 
     override fun mean(value: String, lastRuns: Int): Double {
       val last = recentValues.takeLast(lastRuns).mapNotNull { it[value] }
@@ -39,20 +33,16 @@ class Campaign(
       runs++
       val fresh = ArrayList<Long>()
       for (feature in x.features.keys) {
-        // Q1 and Q2 count the campaign's runs, so they follow the total before this run.
-        val before = runsWith(feature)
-        if (before == 0) {
-          fresh.add(feature)
-          known++
-        }
-        counts.merge(feature, 1, Int::plus)
-        when (before) {
-          0 -> q1++
+        when (counts.merge(feature, 1, Int::plus)) {
           1 -> {
+            fresh.add(feature)
+            q1++
+          }
+          2 -> {
             q1--
             q2++
           }
-          2 -> q2--
+          3 -> q2--
         }
       }
       val share = if (x.features.isEmpty()) 0.0 else fresh.size.toDouble() / x.features.size
@@ -99,22 +89,6 @@ class Campaign(
 
   fun forget(runId: Long) = stats.values.forEach { it.extracts.remove(runId) }
 
-  /** A kept run's extracts, by evaluator. */
-  fun extractsOf(runId: Long): Map<String, Extracted> =
-      stats.mapNotNull { (name, s) -> s.extracts[runId]?.let { name to it } }.toMap()
-
-  private var adopted = 0L
-
-  /**
-   * Keeps another island's run (§1.6), already counted there, under a new id (negative, so it never
-   * meets one of this island's runs).
-   */
-  fun adopt(extracts: Map<String, Extracted>): Long {
-    val id = --adopted
-    for ((name, x) in extracts) stats[name]?.extracts?.set(id, x)
-    return id
-  }
-
   /** How many runs' extracts are kept. */
   fun kept(): Int = stats.values.flatMapTo(HashSet()) { it.extracts.keys }.size
 
@@ -148,39 +122,22 @@ class Campaign(
     }
   }
 
-  /** Distinct features found, by this island or, after a sync, any other. */
-  fun features(evaluator: String) = stats.getValue(evaluator).known
+  fun features(evaluator: String) = stats.getValue(evaluator).counts.size
 
-  /** This island's feature counts, by evaluator. */
-  fun ownCounts(): Map<String, Map<Long, Int>> = stats.mapValues { it.value.counts }
+  /** The distinct features found, for merging parallel campaigns. */
+  fun featureKeys(evaluator: String): Set<Long> = stats.getValue(evaluator).counts.keys
 
-  /**
-   * Replaces the other islands' counts and runs (§1.6): rarity, novelty and completeness become
-   * campaign-wide.
-   */
-  fun setExternal(counts: Map<String, Map<Long, Int>>, runs: Long) {
-    for ((name, s) in stats) {
-      s.external = counts[name] ?: emptyMap()
-      s.externalRuns = runs
-      val all = s.counts.keys + s.external.keys
-      s.known = all.size
-      s.q1 = all.count { s.runsWith(it) == 1 }
-      s.q2 = all.count { s.runsWith(it) == 2 }
-    }
-  }
-
-  /** Chance the next run finds a new feature (STADS): Q1 / runs, over the whole campaign. */
+  /** Chance the next run finds a new feature (STADS): Q1 / runs. */
   fun nextRunNewProb(evaluator: String): Double {
     val s = stats.getValue(evaluator)
-    val runs = s.runs + s.externalRuns
-    return if (runs == 0L) 0.0 else s.q1.toDouble() / runs
+    return if (s.runs == 0) 0.0 else s.q1.toDouble() / s.runs
   }
 
   /** Chao2 estimate of the total number of features; bias-corrected when Q2 is 0. */
   fun chao2(evaluator: String): Double {
     val s = stats.getValue(evaluator)
     val q1 = s.q1.toDouble()
-    return s.known + if (s.q2 > 0) q1 * q1 / (2.0 * s.q2) else q1 * (q1 - 1) / 2
+    return s.counts.size + if (s.q2 > 0) q1 * q1 / (2.0 * s.q2) else q1 * (q1 - 1) / 2
   }
 
   /** Each value's mean over the recent runs. */

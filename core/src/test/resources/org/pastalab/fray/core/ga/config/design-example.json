@@ -45,11 +45,10 @@
     "ratings": {"file": "CacheTest.deprioritize.conf", "use": "auto", "floor": 0.01},
     "focus": {"sites": ["com.example.cache.*"]},
     "identity": {"thread": "spawn_path"},
-    "islands": [
+    "parallel": [
       {"count": 12},
       {"count": 4, "interpreter": {"name": "pct", "settings": {}}, "objectives": ["hb"]}
-    ],
-    "migrate_every_runs": 200
+    ]
   },
   "diagnostics": {"every_runs": 100, "top_fraction": 0.2},
   "agent": {

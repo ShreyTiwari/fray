@@ -27,22 +27,21 @@ object GaConfigLoader {
 
   fun load(path: Path): GaConfig = finish(decode(Json.parseToJsonElement(path.readText()), path))
 
-  /** Island [island]'s config (§1.6). */
-  fun load(path: Path, island: Int): GaConfig = islands(path)[island]
+  /** Parallel campaign [index]'s config (§1.6). */
+  fun load(path: Path, index: Int): GaConfig = parallel(path)[index]
 
   /**
-   * Every island's config, in the order of `scheduler.islands` expanded by count: the campaign's,
-   * with the island's `interpreter` in place of the campaign's, its `operators` and `ratings`
-   * merged into the campaign's, only its `objectives` as objectives, and its own seed.
+   * Every parallel campaign's config, in the order of `scheduler.parallel` expanded by count: the
+   * campaign's, with the entry's `interpreter` in place of the campaign's, its `operators` and
+   * `ratings` merged into the campaign's, only its `objectives` as objectives, and its own seed.
+   * Without `parallel`, the one campaign's.
    */
-  fun islands(path: Path): List<GaConfig> {
+  fun parallel(path: Path): List<GaConfig> {
     val element = Json.parseToJsonElement(path.readText()).jsonObject
-    val campaign = finish(decode(element, path))
+    finish(decode(element, path))
     val raw =
-        (element["scheduler"] as? JsonObject)?.get("islands") as? JsonArray
-            ?: JsonArray(
-                listOf(JsonObject(mapOf("count" to JsonPrimitive(campaign.task.resources.cores))))
-            )
+        (element["scheduler"] as? JsonObject)?.get("parallel") as? JsonArray
+            ?: JsonArray(listOf(JsonObject(mapOf("count" to JsonPrimitive(1)))))
     val overrides =
         raw.flatMap { o -> List(o.jsonObject.getValue("count").jsonPrimitive.int) { o.jsonObject } }
     return overrides.mapIndexed { i, o ->
@@ -56,7 +55,7 @@ object GaConfigLoader {
                       it.copy(role = if (it.name in names) Role.OBJECTIVE else Role.MEASURE)
                     }
                   } ?: c.evaluators,
-              // Each island its own seed; a single island keeps the campaign's.
+              // Each campaign its own seed; a single one keeps the configured seed.
               scheduler =
                   if (overrides.size == 1) c.scheduler
                   else c.scheduler.copy(seed = Draws.mix(c.scheduler.seed, i.toLong())),
@@ -76,12 +75,12 @@ object GaConfigLoader {
 
   private fun finish(c: GaConfig) = validate(withDerivedDefaults(c))
 
-  /** The campaign's JSON with island override [o] applied to its scheduler section. */
+  /** The campaign's JSON with a parallel entry [o] applied to its scheduler section. */
   private fun merged(element: JsonObject, o: JsonObject): JsonObject {
     val s = (element["scheduler"] as? JsonObject ?: JsonObject(emptyMap())).toMutableMap()
     o["interpreter"]?.let { s["interpreter"] = it }
     o["ratings"]?.let { s["ratings"] = merge(s["ratings"], it) }
-    o["operators"]?.let { island ->
+    o["operators"]?.let { entry ->
       // An operator's `reset: 0.25` means `{share: 0.25}`, so that it merges with an object.
       fun share(name: String, e: JsonElement?) =
           if (name in OPERATORS && e is JsonPrimitive) JsonObject(mapOf("share" to e)) else e
@@ -89,7 +88,7 @@ object GaConfigLoader {
       s["operators"] =
           JsonObject(
               campaign +
-                  island.jsonObject.mapValues { (k, v) ->
+                  entry.jsonObject.mapValues { (k, v) ->
                     merge(share(k, campaign[k]), share(k, v)!!)
                   }
           )
@@ -137,7 +136,7 @@ object GaConfigLoader {
                     if (s.seeding.imports.isEmpty()) SeedingConfig(c.task.inputs.recordings)
                     else s.seeding,
                 ratings = s.ratings.copy(file = s.ratings.file ?: c.task.inputs.ratings),
-                islands = s.islands ?: listOf(IslandConfig(c.task.resources.cores)),
+                parallel = s.parallel ?: listOf(ParallelConfig(1)),
             )
     )
   }
@@ -156,13 +155,13 @@ object GaConfigLoader {
       "scheduler.niches.max (${s.niches.max}) must be at least 1; by default it is a quarter of " +
           "scheduler.population.size"
     }
-    val froms = listOf(s.operators) + s.islands!!.mapNotNull { it.operators }
+    val froms = listOf(s.operators) + s.parallel!!.mapNotNull { it.operators }
     for (b in froms.flatMap { it.immigrant.from }) {
       require(BASELINE.matches(b)) {
         "scheduler.operators.immigrant.from: unknown baseline '$b' (random, pos, surw, pct, pct<depth>)"
       }
     }
-    val ratings = listOf(s.ratings) + s.islands!!.mapNotNull { it.ratings }
+    val ratings = listOf(s.ratings) + s.parallel!!.mapNotNull { it.ratings }
     for (r in ratings) {
       require(r.floor > 0 && r.floor <= 1) {
         "scheduler.ratings.floor (${r.floor}) must be in (0, 1], so that no switch is impossible"
@@ -211,19 +210,16 @@ object GaConfigLoader {
         }
       }
     }
-    require(s.islands!!.isNotEmpty()) { "scheduler.islands lists no island" }
-    require(s.migrateEveryRuns >= 1) {
-      "scheduler.migrate_every_runs (${s.migrateEveryRuns}) must be at least 1"
-    }
-    for (island in s.islands!!) {
-      require(island.count >= 1) { "scheduler.islands: count (${island.count}) must be at least 1" }
-      for (o in island.objectives ?: emptyList()) {
-        require(o in evaluators) { "scheduler.islands: objective '$o' names no evaluator" }
+    require(s.parallel!!.isNotEmpty()) { "scheduler.parallel lists no campaign" }
+    for (p in s.parallel!!) {
+      require(p.count >= 1) { "scheduler.parallel: count (${p.count}) must be at least 1" }
+      for (o in p.objectives ?: emptyList()) {
+        require(o in evaluators) { "scheduler.parallel: objective '$o' names no evaluator" }
       }
     }
-    val islands = s.islands!!.sumOf { it.count }
-    require(islands <= c.task.resources.cores) {
-      "scheduler.islands: $islands islands exceed task.resources.cores (${c.task.resources.cores})"
+    val campaigns = s.parallel!!.sumOf { it.count }
+    require(campaigns <= c.task.resources.cores) {
+      "scheduler.parallel: $campaigns campaigns exceed task.resources.cores (${c.task.resources.cores})"
     }
     return c
   }

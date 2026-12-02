@@ -1,6 +1,5 @@
 package org.pastalab.fray.core.ga
 
-import kotlinx.serialization.Serializable
 import org.pastalab.fray.core.ThreadContext
 import org.pastalab.fray.core.ga.config.RatingsUse
 import org.pastalab.fray.core.ga.engine.Engine
@@ -40,7 +39,6 @@ class GeneticScheduler internal constructor(rand: Randomness, private val run: R
 }
 
 /** One decision as the determinism check compares it. */
-@Serializable
 data class DecisionLog(val enabled: List<ThreadId>, val chosen: ThreadId, val ranLast: ThreadId?)
 
 /** Decodes one genome into one run's decisions through the interpreter the engine planned. */

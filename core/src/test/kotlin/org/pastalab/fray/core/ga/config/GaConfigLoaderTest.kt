@@ -33,7 +33,7 @@ class GaConfigLoaderTest {
       }
       assertEquals(0.05, floor)
     }
-    assertEquals(200, s.migrateEveryRuns)
+    assertEquals(listOf(1), s.parallel!!.map { it.count })
     val objectives = c.evaluators.filter { it.role == Role.OBJECTIVE }
     assertEquals(
         listOf(Triple("coverage", "hb_edge", null), Triple("coverage", "state", "result")),
@@ -66,8 +66,8 @@ class GaConfigLoaderTest {
     assertEquals(listOf("random", "pos", "pct3", "surw"), c.scheduler.operators.immigrant.from)
     assertEquals(listOf("failing.trace"), c.scheduler.seeding.imports)
     assertEquals("Evictor-*", c.scheduler.shapeGroups[0].threads.name)
-    assertEquals("pct", c.scheduler.islands!![1].interpreter?.name)
-    assertEquals(listOf("hb"), c.scheduler.islands!![1].objectives)
+    assertEquals("pct", c.scheduler.parallel!![1].interpreter?.name)
+    assertEquals(listOf("hb"), c.scheduler.parallel!![1].objectives)
     assertEquals(listOf("values.new == 0 for 20 generations"), c.agent.wakeIf)
   }
 
@@ -141,54 +141,54 @@ class GaConfigLoaderTest {
     }
   }
 
-  private val islandsConfig =
+  private val parallelConfig =
       """{"task": $task,
         "evaluators": [{"name": "a", "use": "coverage", "kind": "state", "key": "a", "role": "objective"},
                        {"name": "b", "use": "coverage", "kind": "state", "key": "b", "role": "measure"}],
         "scheduler": {"seed": 7, "operators": {"swap": 0.5},
-          "islands": [{"count": 2},
+          "parallel": [{"count": 2},
                       {"count": 1, "interpreter": {"name": "pos"}, "objectives": ["b"],
                        "operators": {"reset": {"share": 0.4}}},
                       {"count": 1, "ratings": {"use": "off"}}]}}"""
 
   @Test
-  fun eachIslandGetsItsOverridesAndSeed() {
+  fun eachParallelCampaignGetsItsOverridesAndSeed() {
     val file = Files.createTempFile("ga", ".json")
-    file.writeText(islandsConfig)
-    val islands = GaConfigLoader.islands(file)
-    assertEquals(4, islands.size)
-    val seeds = islands.map { it.scheduler.seed }
+    file.writeText(parallelConfig)
+    val campaigns = GaConfigLoader.parallel(file)
+    assertEquals(4, campaigns.size)
+    val seeds = campaigns.map { it.scheduler.seed }
     assertEquals(5, (seeds + 7L).toSet().size, seeds.toString())
     for (i in listOf(0, 1, 3)) {
-      assertEquals("keys", islands[i].scheduler.interpreter.name)
+      assertEquals("keys", campaigns[i].scheduler.interpreter.name)
       assertEquals(
           listOf("a"),
-          islands[i].evaluators.filter { it.role == Role.OBJECTIVE }.map { it.name },
+          campaigns[i].evaluators.filter { it.role == Role.OBJECTIVE }.map { it.name },
       )
     }
-    val pos = islands[2]
+    val pos = campaigns[2]
     assertEquals("pos", pos.scheduler.interpreter.name)
     // Partial overrides keep the campaign's other settings.
     assertEquals(0.4, pos.scheduler.operators.reset.share)
     assertEquals(0.5, pos.scheduler.operators.swap.share)
     assertEquals(listOf("b"), pos.evaluators.filter { it.role == Role.OBJECTIVE }.map { it.name })
     assertEquals(listOf("outcome", "minhash(b)"), pos.scheduler.niches.by)
-    assertEquals(RatingsUse.OFF, islands[3].scheduler.ratings.use)
-    assertEquals(islands[1], GaConfigLoader.load(file, 1))
+    assertEquals(RatingsUse.OFF, campaigns[3].scheduler.ratings.use)
+    assertEquals(campaigns[1], GaConfigLoader.load(file, 1))
   }
 
   @Test
-  fun anIslandOverridesKeysTheCampaignAlsoSets() {
+  fun aParallelEntryOverridesKeysTheCampaignAlsoSets() {
     val file = Files.createTempFile("ga", ".json")
     file.writeText(
         """{"task": $task, "scheduler": {
             "operators": {"reset": {"share": 0.25, "count": 3}, "swap": 0.3, "floor": 0.05,
                           "pursuit": {"alpha": 0.1}},
-            "islands": [{"count": 1, "operators": {"reset": 0.5, "swap": {"share": 0.1},
+            "parallel": [{"count": 1, "operators": {"reset": 0.5, "swap": {"share": 0.1},
                                                    "floor": 0.02, "pursuit": {"alpha": 0.2}}},
                         {"count": 1}]}}"""
     )
-    val o = GaConfigLoader.islands(file)[0].scheduler.operators
+    val o = GaConfigLoader.parallel(file)[0].scheduler.operators
     assertEquals(0.5, o.reset.share)
     assertEquals(3, o.reset.count)
     assertEquals(0.1, o.swap.share)
@@ -197,24 +197,23 @@ class GaConfigLoaderTest {
   }
 
   @Test
-  fun aSingleIslandKeepsTheCampaignSeedAndItsOverrides() {
+  fun aSingleCampaignKeepsItsSeedAndOverrides() {
     val file = Files.createTempFile("ga", ".json")
     file.writeText(
         """{"task": $task, "scheduler": {"seed": 7,
-            "islands": [{"count": 1, "interpreter": {"name": "pct"}}]}}"""
+            "parallel": [{"count": 1, "interpreter": {"name": "pct"}}]}}"""
     )
-    val only = GaConfigLoader.islands(file).single()
+    val only = GaConfigLoader.parallel(file).single()
     assertEquals(7, only.scheduler.seed)
     assertEquals("pct", only.scheduler.interpreter.name)
   }
 
   @Test
-  fun islandSettingsOutOfRangeAreRejected() {
+  fun parallelSettingsOutOfRangeAreRejected() {
     for ((config, key) in
         listOf(
-            """"scheduler": {"islands": []}""" to "scheduler.islands",
-            """"scheduler": {"islands": [{"count": 0}]}""" to "scheduler.islands",
-            """"scheduler": {"migrate_every_runs": 0}""" to "scheduler.migrate_every_runs",
+            """"scheduler": {"parallel": []}""" to "scheduler.parallel",
+            """"scheduler": {"parallel": [{"count": 0}]}""" to "scheduler.parallel",
         )) {
       val m = rejected(config)
       assertTrue(key in m, m)
@@ -222,9 +221,9 @@ class GaConfigLoaderTest {
   }
 
   @Test
-  fun anIslandsUnknownObjectiveIsRejected() {
-    val m = rejected(""""scheduler": {"islands": [{"count": 1, "objectives": ["nope"]}]}""")
-    assertTrue("scheduler.islands" in m && "nope" in m, m)
+  fun aParallelEntrysUnknownObjectiveIsRejected() {
+    val m = rejected(""""scheduler": {"parallel": [{"count": 1, "objectives": ["nope"]}]}""")
+    assertTrue("scheduler.parallel" in m && "nope" in m, m)
   }
 
   @Test

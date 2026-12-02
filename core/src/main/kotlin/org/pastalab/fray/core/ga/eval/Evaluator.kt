@@ -2,7 +2,6 @@ package org.pastalab.fray.core.ga.eval
 
 import java.net.URLClassLoader
 import java.nio.file.Path
-import kotlinx.serialization.Serializable
 import org.pastalab.fray.core.ga.config.GaConfig
 import org.pastalab.fray.core.ga.trace.Event
 import org.pastalab.fray.core.ga.trace.Outcome
@@ -25,7 +24,6 @@ interface Evaluator {
   fun score(run: Extracted, campaign: CampaignView): Map<String, Double>
 }
 
-@Serializable
 data class Extracted(
     val features: Map<Long, Int> = emptyMap(),
     val firstStep: Map<Long, Int> = emptyMap(),
@@ -62,7 +60,6 @@ data class RunFeedback(
     val missed: List<Attribution> = emptyList(),
 )
 
-@Serializable
 data class Attribution(
     val evaluator: String,
     val feature: Long,
